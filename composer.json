@@ -1,13 +1,13 @@
 {
-    "name": "jovian/venusian-appkit",
-    "description": "AppKit toolkit driver for the Venusian Surface bridge: connects PHP to NSApplication, opens its windows and builds their menu bars through ext-appkit.",
-    "version": "0.11.3",
+    "name": "jovian/topside-appkit",
+    "description": "AppKit integration for Venusian Topside (A VenusianPHP Framework)",
+    "version": "0.11.6",
     "type": "library",
     "keywords": [
         "framework",
         "venusian",
-        "surface",
-        "bridge",
+        "topside",
+        "toolkit",
         "appkit",
         "macos"
     ],
@@ -26,31 +26,29 @@
     "require": {
         "php": "~8.4.27||^8.5.12",
         "ext-appkit": "^0.11.3",
-        "venusian-surface/toolkits": "^0.11.0",
-        "venusian-surface/contracts": "^0.11.0",
-        "venusian-voyager/nuts-and-bolts": "^0.11.0",
-        "venusian-surface/engines": "^0.11.0",
-        "venusian-surface/nuts-and-bolts": "^0.11.0",
-        "venusian-surface/windows": "^0.11.0"
+        "venusian-surface/contracts": "^0.11.6",
+        "venusian-surface/drawing": "^0.11.6",
+        "venusian-surface/fonts": "^0.11.6",
+        "venusian-surface/images": "^0.11.6",
+        "venusian-surface/painting": "^0.11.6",
+        "venusian-surface/toolkits": "^0.11.6",
+        "venusian-surface/windowing": "^0.11.6",
+        "venusian-voyager/contracts": "^0.11.2",
+        "venusian-voyager/nuts-and-bolts": "^0.11.2"
     },
     "require-dev": {
         "pestphp/pest": "^4",
-        "jovian/venusian-avkit": "^0.11.4",
-        "venusian/framework": "^0.11.0",
-        "venusian/topside": "^0.11.4"
-    },
-    "suggest": {
-        "ext-metal": "The 'metal' kind of staged window (appkit.backend.stage.surface): its CAMetalLayer. Checked when the kind is made.",
-        "jovian/venusian-avkit": "The 'avkit' video driver (appkit.video.driver): a video view plays through an AVPlayer in an AVPlayerView. Checked when the driver is made."
+        "venusian/framework": "^0.11.2",
+        "venusian/topside": "^0.11.6"
     },
     "autoload": {
         "psr-4": {
-            "Jovian\\Toolkits\\Appkit\\": "src/"
+            "Jovian\\UIToolkits\\Appkit\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "Jovian\\Toolkits\\Appkit\\Tests\\": "tests/"
+            "Jovian\\UIToolkits\\Appkit\\Tests\\": "tests/"
         }
     },
     "config": {
@@ -65,7 +63,7 @@
         },
         "venusian": {
             "providers": [
-                "Jovian\\Toolkits\\Appkit\\Providers\\VenusianAppkitServiceProvider"
+                "Jovian\\UIToolkits\\Appkit\\Providers\\AppkitServiceProvider"
             ]
         }
     },
