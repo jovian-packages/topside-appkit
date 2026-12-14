@@ -5,6 +5,11 @@ use Voyager\Config\Repository;
 use Voyager\Core\RenderedInstance;
 use Surface\Drawing\PixelSurface;
 use Surface\Drawing\ShaderSurface;
+use Surface\Contracts\Drawing\PixelFormat;
+use Surface\Contracts\Drawing\PixelMemory;
+use Surface\Contracts\Drawing\Commands\Rect;
+use Surface\Contracts\Drawing\SurfaceGeometry;
+use Surface\Contracts\Painting\PaintsMemory;
 use Surface\Contracts\Toolkits\UI\Fill;
 use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Drawing\NativeHandleKind;
@@ -19,6 +24,70 @@ use Jovian\UIToolkits\Appkit\Windowing\AppkitWindowBridge;
 /*
  * ONE real window in the whole file: this test opens it and asserts everything on it.
  */
+
+/**
+ * A painter's frame: memory of one colour held by ext-posi, at a pitch wider than its rows, and the
+ * rectangles it repainted.
+ */
+function canvasPainted(SurfaceGeometry $geometry, int $argb, array &$buffers): PaintsMemory
+{
+    $pitch = ($geometry->width + 8) * 4;
+    $address = posi_mem_alloc($pitch * $geometry->height);
+    posi_mem_write($address, str_repeat(pack('V', $argb), intdiv($pitch * $geometry->height, 4)), 0);
+    $buffers[] = $address;
+
+    return new class ($address, $pitch, $geometry) implements PaintsMemory {
+        public array $changed = [];
+
+        public function __construct(private int $address, private int $pitch, private SurfaceGeometry $geometry) {}
+
+        /**
+         * Repaints one rectangle of the memory in one colour, as a painter repaints only what changed.
+         */
+        public function repaint(Rect $rect, int $argb): void
+        {
+            for ($row = (int) $rect->y; $row < $rect->y + $rect->height; $row++) {
+                posi_mem_write($this->address, str_repeat(pack('V', $argb), (int) $rect->width), ($row * $this->pitch) + ((int) $rect->x * 4));
+            }
+
+            $this->changed = [$rect];
+        }
+
+        public function memory(): ?PixelMemory
+        {
+            return new PixelMemory($this->address, $this->pitch);
+        }
+
+        public function geometry(): ?SurfaceGeometry
+        {
+            return $this->geometry;
+        }
+
+        public function formats(): array
+        {
+            return [PixelFormat::ARGB8888];
+        }
+
+        public function repainted(): array
+        {
+            return $this->changed;
+        }
+    };
+}
+
+/**
+ * The BGRA bytes at ($x, $y) of the IOSurface a canvas's layer shows, rows counted from the top as the
+ * painter's are, copied out with CFData.
+ */
+function canvasShown(NSView $view, int $x, int $y): string
+{
+    $surface = $view->layer()->contents();
+    $surface->lockWithOptionsSeed(kIOSurfaceLockReadOnly, 0);
+    CFData::create(null, $surface->baseAddress() + ($y * $surface->bytesPerRow()) + ($x * 4), 4)->getBytes(new CFRange(0, 4), $bytes);
+    $surface->unlockWithOptionsSeed(kIOSurfaceLockReadOnly, 0);
+
+    return bin2hex($bytes);
+}
 
 it('hosts a surface on the layer of a view in an open window, keeps it in line with the view, and lets it go when removed', function () {
     $app = new RenderedInstance(dirname(__DIR__, 2));
@@ -36,6 +105,7 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
     $windowBridge = new AppkitWindowBridge($app);
     $windowBridge->bringOnline();
     $toolkitBridge = new AppkitToolkitBridge($app);
+    $buffers = [];
 
     try {
         $window = $windowBridge->window('main');
@@ -114,7 +184,27 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
             ->and($pixel->backing()->handle->kind)->toBe(NativeHandleKind::COCOA_LAYER)
             ->and($pixel->backing()->handle->address)->toBe($second->native()->layer()->pointer())
             ->and($pixel->backing()->handle->address)->not->toBe($shader->backing()->handle->address)
-            ->and($pixel->backing()->memory)->toBeNull();
+            ->and($pixel->backing()->memory)->toBeNull()
+            ->and($pixel->geometry()->format)->toBe(PixelFormat::ARGB8888);
+
+        // A frame is shown whole as the layer's contents, then a second only in the rectangle repainted.
+        $picture = $second->native();
+        $painted = canvasPainted($pixel->geometry(), 0xFF0000FF, $buffers);
+        $edge = [$pixel->geometry()->width - 1, $pixel->geometry()->height - 1];
+
+        expect($pixel->present($painted))->toBeTrue(implode(' ', $log->records))
+            ->and($picture->layer()->contents())->toBeInstanceOf(IOSurface::class)
+            ->and(canvasShown($picture, 0, 0))->toBe('ff0000ff')
+            ->and(canvasShown($picture, ...$edge))->toBe('ff0000ff')
+            ->and($picture->layer()->contentsScale())->toBe($pixel->geometry()->scale);
+
+        $painted->repaint(new Rect(2.0, 3.0, 4.0, 5.0), 0xFFFF0000);
+
+        expect($pixel->present($painted))->toBeTrue(implode(' ', $log->records))
+            ->and(canvasShown($picture, 2, 3))->toBe('0000ffff')
+            ->and(canvasShown($picture, 5, 7))->toBe('0000ffff')
+            ->and(canvasShown($picture, 6, 7))->toBe('ff0000ff')
+            ->and(canvasShown($picture, ...$edge))->toBe('ff0000ff');
 
         // A named graphics API has no creation switch: the canvas is built with nothing to host.
         $named = new ShaderSurface('metal');
@@ -136,9 +226,14 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
 
         expect($second->isRemoved())->toBeTrue()
             ->and($pixel->status())->toBe(AttachmentStatus::DETACHED)
-            ->and($pixel->host())->toBeNull();
+            ->and($pixel->host())->toBeNull()
+            ->and($picture->layer()->contents())->toBeNull();
     } finally {
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
+
+        foreach ($buffers as $address) {
+            posi_mem_free($address);
+        }
     }
-});
+})->skip(! extension_loaded('posi'), 'the test paints frames into memory ext-posi holds');

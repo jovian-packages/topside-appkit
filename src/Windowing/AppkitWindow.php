@@ -5,6 +5,12 @@ namespace Jovian\UIToolkits\Appkit\Windowing;
 use NSWindow;
 use ObjCDelegate;
 use Surface\Windowing\Window;
+use Surface\Drawing\PixelSurface;
+use Surface\Contracts\Drawing\PixelFormat;
+use Surface\Contracts\Drawing\PixelMemory;
+use Surface\Contracts\Drawing\OutputsPixels;
+use Surface\Contracts\Drawing\Commands\Rect;
+use Jovian\UIToolkits\Appkit\Drawing\LayerPixels;
 use Surface\Contracts\Drawing\DrawingSurface;
 use Surface\Contracts\Drawing\SurfaceBacking;
 use Surface\Contracts\Drawing\SurfaceGeometry;
@@ -15,9 +21,12 @@ use Surface\Contracts\Windowing\StateMachines\ProvisioningStatus;
 use Surface\Contracts\Windowing\StateMachines\StagedWindowState;
 use Surface\Contracts\Windowing\StateMachines\WindowState;
 
-class AppkitWindow extends Window implements MixedFunctionWindow
+class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
 {
     protected ?NSWindow $window = null;
+
+    /** Shows the pixels a pixel surface is handed as the content view's layer's contents. */
+    protected ?LayerPixels $pixels = null;
 
     protected ?ObjCDelegate $windowDelegate = null;
 
@@ -77,6 +86,13 @@ class AppkitWindow extends Window implements MixedFunctionWindow
                 $this->window->setDelegate($this->windowDelegate);
                 $results = $this->provisioned($becomes);
 
+                if($results && ($asked == 'stage'))
+                {
+                    /** @var AppkitWindowBridge $bridge */
+                    $bridge = $this->bridge;
+                    $bridge->provideQuitMenu();
+                }
+
                 if(!$results)
                 {
                     $this->window->setDelegate(null);
@@ -100,6 +116,8 @@ class AppkitWindow extends Window implements MixedFunctionWindow
         if($this->window)
         {
             $this->runBeforeClose();
+            $this->pixels?->release($this->window->contentView()?->layer());
+            $this->pixels = null;
             $this->window->setDelegate(null);
             $this->windowDelegate = null;
 
@@ -127,9 +145,38 @@ class AppkitWindow extends Window implements MixedFunctionWindow
         return $this->window?->isKeyWindow() ?? false;
     }
 
+    /**
+     * The content view's size in pixels and the window's pixels per point. A pixel surface is told the
+     * format the window shows pixels in.
+     */
     protected function measure(): SurfaceGeometry
     {
-        return $this->api()->measure($this->window);
+        $geometry = $this->api()->measure($this->window);
+
+        return ($this->drawingSurface() instanceof PixelSurface)
+            ? new SurfaceGeometry($geometry->width, $geometry->height, $geometry->scale, PixelFormat::ARGB8888)
+            : $geometry;
+    }
+
+    /**
+     * Shows the changed rectangles as the content view's layer's contents; with no rectangle, or at a new
+     * size, all of the pixels. What could not be shown is logged with its reason.
+     */
+    public function output(PixelMemory $pixels, Rect ...$changed): bool
+    {
+        $geometry = $this->drawingSurface()?->geometry();
+        $layer = $this->window?->contentView()?->layer();
+        $refusal = match (true) {
+            is_null($geometry) => 'it hosts no surface',
+            is_null($layer) => 'its content view has no layer',
+            default => ($this->pixels ??= new LayerPixels())->show($layer, $geometry, $pixels, ...$changed),
+        };
+
+        if ($refusal) {
+            $this->logFailure("Window [{$this->name}] showed no frame: {$refusal}.");
+        }
+
+        return is_null($refusal);
     }
 
     /**

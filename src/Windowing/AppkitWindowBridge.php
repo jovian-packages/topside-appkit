@@ -2,7 +2,12 @@
 
 namespace Jovian\UIToolkits\Appkit\Windowing;
 
+use NSMenu;
+use NSMenuItem;
+use ObjCDelegate;
+use NSApplicationTerminateReply;
 use NSApplicationActivationPolicy;
+use Surface\Contracts\Windowing\StateMachines\ProvisioningStatus;
 use Voyager\Contracts\IOPools\LoopResource;
 use Surface\Contracts\Toolkits\ToolkitWindowFactory;
 use Surface\Windowing\WindowingLibraryConnectionBridge;
@@ -10,6 +15,21 @@ use Surface\Windowing\WindowingLibraryConnectionBridge;
 class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements ToolkitWindowFactory
 {
     protected NSApplicationActivationPolicy $app_activation_policy = NSApplicationActivationPolicy::PROHIBITED;
+
+    /**
+     * The application's delegate while the bridge is online and the application had none: it turns a
+     * request to terminate into a close request on every window.
+     */
+    protected ?ObjCDelegate $terminateDelegate = null;
+
+    /** The main menu made for a staged window when the application had none. */
+    protected ?NSMenu $quitMenu = null;
+
+    /**
+     * The address of the main menu AppKit puts in place itself as the application finishes launching,
+     * one application item with nothing in it, when the application had no menu of its own.
+     */
+    protected int $launchMenu = 0;
 
     public function bringOnline(): bool
     {
@@ -23,12 +43,18 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
             $this->app_activation_policy = $this->api->activationPolicy(NSApplicationActivationPolicy::REGULAR);
             if($first)
             {
+                $hadMenu = !is_null($this->application()->mainMenu());
                 $this->api->finishLaunching();
+                $this->launchMenu = $hadMenu ? 0 : ($this->application()->mainMenu()?->pointer() ?? 0);
             }
 
             $results = $this->occupy($this->app_activation_policy == NSApplicationActivationPolicy::REGULAR);
 
-            if(!$results)
+            if($results)
+            {
+                $this->answerTerminate();
+            }
+            else
             {
                 $this->logFailure('AppKit did not come online: the application did not take the regular activation policy.', [
                     'activation_policy' => $this->app_activation_policy->name,
@@ -49,6 +75,7 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
         }
         elseif($this->takenOffline())
         {
+            $this->releaseQuitHandling();
             $this->releaseSleeper();
             $this->occupy(false);
             $results = true;
@@ -59,6 +86,30 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
         }
 
         return $results;
+    }
+
+    /**
+     * Gives an application with no main menu of its own one whose only item quits it, as GLFW does for
+     * its windows: Cmd+Q sends terminate:, which the bridge turns into close requests. The
+     * empty menu AppKit puts in place at launch is not the application's own; a toolkit's menu bar is,
+     * and is left as it is.
+     */
+    public function provideQuitMenu(): void
+    {
+        $application = $this->application();
+        $current = $application->mainMenu()?->pointer() ?? 0;
+
+        if(($current == 0) || ($current == $this->launchMenu))
+        {
+            $name = (string) ($this->app->get('config')['app.name'] ?? 'Application');
+            $quit = NSMenu::initWithTitle($name);
+            $quit->addItem(NSMenuItem::initWithTitleActionKeyEquivalent("Quit {$name}", 'terminate:', 'q'));
+            $item = NSMenuItem::initWithTitleActionKeyEquivalent($name, null, '');
+            $item->setSubmenu($quit);
+            $this->quitMenu = NSMenu::initWithTitle('MainMenu');
+            $this->quitMenu->addItem($item);
+            $application->setMainMenu($this->quitMenu);
+        }
     }
 
     public function getEngine(): string
@@ -84,6 +135,62 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
     protected function wireAPILibrary(): void
     {
         $this->api = new AppkitWindowingAPI();
+    }
+
+    /**
+     * Answers the application's applicationShouldTerminate: when nothing else does. AppKit sends it for
+     * Cmd+Q and the Dock's Quit; with no delegate AppKit ends the process there and then, so the
+     * application never shuts down. Each staged or open window is asked to close instead, as GLFW does,
+     * and AppKit is told to cancel.
+     */
+    private function answerTerminate(): void
+    {
+        $application = $this->application();
+
+        if(is_null($application->delegate()))
+        {
+            $this->terminateDelegate = new ObjCDelegate('NSApplicationDelegate');
+            $this->terminateDelegate->on('applicationShouldTerminate:', function(): int {
+                foreach($this->windows as $window)
+                {
+                    if($window->status() != ProvisioningStatus::UNPROVISIONED)
+                    {
+                        $window->closeRequested();
+                    }
+                }
+
+                return NSApplicationTerminateReply::CANCEL->value;
+            });
+            $application->setDelegate($this->terminateDelegate);
+        }
+    }
+
+    /**
+     * Takes back the delegate and the main menu the bridge gave the application, if they are still its.
+     */
+    private function releaseQuitHandling(): void
+    {
+        $application = $this->application();
+
+        if($this->terminateDelegate && ($application->delegate()?->pointer() == $this->terminateDelegate->pointer()))
+        {
+            $application->setDelegate(null);
+        }
+
+        if($this->quitMenu && ($application->mainMenu()?->pointer() == $this->quitMenu->pointer()))
+        {
+            $application->setMainMenu(null);
+        }
+
+        [$this->terminateDelegate, $this->quitMenu] = [null, null];
+    }
+
+    private function application(): \NSApplication
+    {
+        /** @var AppkitWindowingAPI $api */
+        $api = $this->api;
+
+        return $api->application();
     }
 
     private function takenOffline(): bool

@@ -30,6 +30,15 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
 {
     use NSApplicationManagement;
 
+    /**
+     * Whether a window was shown and the application has not become active since. Activation is
+     * answered asynchronously, and the window server refuses it until it has taken the application's
+     * return to the regular activation policy, which it does a few turns after coming back online. While
+     * this is owed, each pass of events asks again; once the application is active it stops, so a user
+     * who later switches away is never pulled back.
+     */
+    private bool $activationOwed = false;
+
     public function finishLaunching(): void
     {
         $this->application()->finishLaunching();
@@ -51,18 +60,32 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
         }
 
         $application->updateWindows();
+        $this->activationOwed = $this->activationOwed && !$application->isActive();
+
+        if($this->activationOwed)
+        {
+            $application->activateIgnoringOtherApps(true);
+        }
     }
 
+    /**
+     * Brings the window in front and makes the application the active one, as GLFW does when it focuses
+     * a window it shows. activate() is cooperative from macOS 14 and is refused while the user is working
+     * in another application, which leaves the window behind that application's windows. Until the
+     * application is active, the activation is owed and asked for again as events are processed.
+     */
     public function showWindow(NSWindow $window): bool
     {
         $window->makeKeyAndOrderFront(null);
-        $this->application()->activate();
+        $this->application()->activateIgnoringOtherApps(true);
+        $this->activationOwed = !$this->application()->isActive();
 
         return $window->isVisible();
     }
 
     public function closeWindow(NSWindow $window): bool
     {
+        $this->activationOwed = false;
         $window->close();
 
         return !$window->isVisible();
@@ -196,6 +219,7 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
    {
         if(!is_null($policy)) {
             $this->application()->setActivationPolicy($policy);
+            $this->activationOwed = $this->activationOwed && ($policy == NSApplicationActivationPolicy::REGULAR);
         }
 
         return $this->application()->activationPolicy();

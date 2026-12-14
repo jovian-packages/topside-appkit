@@ -58,6 +58,11 @@ The `venusian-surface/*` floor is 0.11.6: the components published before it hol
 | `Providers\AppkitServiceProvider` | merges and publishes the config, binds the bridges |
 | `Contracts\AppkitWindowing` | what `AppkitWindowingAPI` answers: `application()`, `activationPolicy()`, `finishLaunching()` |
 | `Concerns\NSApplicationManagement` | `application()`: the shared `NSApplication`, fetched once per object |
+| `Windowing\AppkitWindow` | a window; with a pixel surface it states `ARGB8888` and implements `OutputsPixels`, showing frames on its content view's layer through `LayerPixels` |
+| `UI\AppkitCanvas` | a canvas; shows a pixel surface's frames on its view's layer through `LayerPixels` |
+| `Drawing\LayerPixels` | shows frames as a layer's contents: a ring of up to three `IOSurface`s, each written only when the window server is not reading it and brought up to date with the rectangles it missed |
+
+The bridge, while online, answers `applicationShouldTerminate:` when the application has no delegate: Cmd+Q and the Dock's Quit become a close request on each window and the terminate is cancelled, as GLFW does. A staged window gives an application with no main menu of its own one whose only item quits it. Going offline gives both back.
 
 `AppkitWindowingAPI`:[^api]
 
