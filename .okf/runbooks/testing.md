@@ -1,35 +1,43 @@
 ---
 type: Runbook
 title: Testing
-description: Pest suite against the real toolkit in a workbench of path repos; macOS only.
-resource: tests/
-tags: [appkit, pest]
+description: The unit suite against the real AppKit library, installed through a throwaway composer file beside local topside and framework copies.
+tags: [testing, pest, appkit]
 status: draft
-generated: { by: claude-sonnet/5.5, at: 2026-12-03T06:50:31Z }
+generated: { by: claude-opus/5.5, at: 2026-12-10T22:30:00Z }
 sources:
-  - id: pest
-    resource: tests/Pest.php
-    title: tests/Pest.php
+  - id: tests
+    resource: tests/Unit/AppkitWindowBridgeTest.php
+    title: bridge tests
+  - id: api-tests
+    resource: tests/Unit/AppkitWindowingAPITest.php
+    title: API tests
+  - id: composer
+    resource: composer.json
+    title: Package manifest
 ---
 
-# Overview
+# Rule
 
-`--testsuite=Windowless` puts nothing on screen: the application is never activated and no window presented. The Integration suite drives the real toolkit: windows appear on screen. One driver per process (one application per process), built in `tests/Pest.php` with a `ControlPanel` container holding `config`, `toolkit-bridge`, `toolkit-windows`; helpers `driver()`, `session()`, `takeMail()` (empties the outbox), `pumpFor($seconds)` and `pumpUntil($condition, $seconds)`, both through the real sleeper (`ToolkitPump::sleep`, which flushes latest mail per pump as the loop does).[^pest]
+No fake library: the suite calls AppKit through `ext-appkit`, in a session that can show windows. Each test takes the bridge offline afterwards: the application object is the process's.[^tests]
 
-Covers: session lifecycle, budgeted wait, loop join (kqueue/epoll fd ends the toolkit sleep), open/close/focus mail, menu build, item/toggle/quit mail, About, default bar, profile swap; primitives (`tests/Primitives/`): containers and layout, every leaf's native state and mail, resize mail, table, video (`tests/Integration/VideoTest.php`: `tests/fixtures/clip.mp4`, 1.2 s 160 x 120 H.264, and `tone.m4a`, 1 s AAC, from disk and from PHP's built-in server with byte ranges, `fixtures/serve.php`; one case makes a volume of its own with `hdiutil` and detaches it after), every video case once for each driver (`webview`, `avkit`; the case reads the player's own state, the element through WebKit or the `AVPlayer`), the video manager (`tests/Windowless/VideoManagerTest.php`, with the avkit driver refused in a PHP whose autoloader has no jovian/venusian-avkit). The workbench also needs a path repository for `jovian/venusian-avkit`.
+The bridge is built with a bare `Voyager\Core\RenderedInstance` holding a config `Repository` and a logger that keeps what it is given, so a test reads back the warning a failed call logged.
 
-The stager's `metal` cases (`tests/Integration/StagerTest.php`) need `ext-metal` loaded and are skipped with that name without it; their windows stay hidden.
+# Run
 
-Every primitive test file closes all windows before and after each test: an open window's events end a budgeted wait early. Wait on conditions (`pumpUntil`) with generous limits, never a fixed pump, for activation and playback: under machine load a fixed 0.3 s missed key status. Presenting a window posts `WindowFocused`; drain it before asserting on later mail.
+`composer.json` keeps no path repository. While topside's `Surface\Windowing` classes are unreleased:
 
-Workbench (never the repo root):
+* Write `composer.run.json`: `composer.json` with the `venusian*` and `ext-*` constraints set to `*`, plus path repositories `../../venusian/topside` and `../../venusian/framework`.
+* `COMPOSER=composer.run.json composer install` through the PHP that has `ext-appkit`.
+* `zhp vendor/bin/pest tests/Unit` (13 passed on Homebrew PHP 8.4 ZTS, macOS, 2026-12-09).
+* `tests/Unit/AppkitWindowTest.php` and `tests/Unit/AppkitWindowOpenTest.php` each open one real window in the whole file: the first stages a bordered, resizable window, the second opens one for widgets with neither borders nor edges to drag; every other test in them is refused before a window is made. Run each alone, once; on the Mac only with Angel's go-ahead. Both passed on Homebrew PHP 8.4 ZTS, macOS, 2026-12-10.
+* `tests/Feature/AppkitDrawingSurfaceTest.php` opens one real window in the whole file: one test stages a window and checks the layer, size and scale, then closes it; two refusals open none. Run it alone, once, on a Linux machine; on the Mac only with Angel's go-ahead (not run since the rewrite: AppKit is macOS-only, and no window is opened on the Mac without Angel's go-ahead. The earlier six-test version passed on Homebrew PHP 8.4 ZTS).
+* After: delete `vendor/`, `composer.run.json` and its lock file.
 
-1. Copy the package (no vendor) to a scratch dir.
-2. Path repositories, symlinked: `<framework>/src/Voyager/*`, `<surface>/src/Surface/*`.
-3. `composer install`; `php84 vendor/bin/pest` and `zhp vendor/bin/pest`.
+# Related
 
-Delete the workbench (and Pi copy) after.
+* [overview](/overview.md) · [connecting](/connecting.md)
 
-Canvas probe, for a person to look at: from the workbench, `zhp -d pcov.enabled=0 tests/bin/canvas-probe.php` opens a 480 × 320 window titled "Canvas probe" showing red top-left, green top-right, blue bottom-left and white bottom-right on mid gray for 20 seconds, prints what should be seen and each corner's reading by name, and exits 0 when every reading is the expected one, 1 when any is not. The pattern and the one-pixel readings are in `tests/bin/canvas-pattern.php`, shared with `CanvasTest`.
-
-[^pest]: tests/Pest.php
+[^tests]: bridge tests
+[^api-tests]: API tests
+[^composer]: Package manifest
