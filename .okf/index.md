@@ -13,6 +13,8 @@ Read this index first, open only concepts task needs. Every concept `status: dra
 * [Package](overview.md) - AppKit connection for venusian/topside 0.11 — identity, requires, classes, container binding, logging.
 * [Connecting](connecting.md) - bringOnline() and takeOffline(): what online means for AppKit, the process-wide mark, the Dock icon on macOS, what is logged.
 
+* [Input](input.md) - AppKit's input driver: one event monitor for keys and the mouse, text composed by the stage's view, GameController.
+
 # Runbooks
 
 * [Testing](runbooks/testing.md) - the unit suite against the real library, a throwaway composer file with path repositories, Pest on ZTS.

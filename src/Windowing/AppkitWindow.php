@@ -2,8 +2,10 @@
 
 namespace Jovian\UIToolkits\Appkit\Windowing;
 
+use NSPoint;
 use NSWindow;
 use ObjCDelegate;
+use ObjCFocusView;
 use Surface\Windowing\Window;
 use Surface\Drawing\PixelSurface;
 use Surface\Contracts\Drawing\PixelFormat;
@@ -133,6 +135,66 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
         }
 
         return $this;
+    }
+
+    /**
+     * AppKit's number for the window while it is on screen, by which its events name it; 0 or less
+     * otherwise, since AppKit numbers a window only once it is ordered in.
+     */
+    public function number(): int
+    {
+        return $this->window?->windowNumber() ?? 0;
+    }
+
+    /**
+     * A point in the window's own coordinates as points from its content's upper-left corner, through the
+     * content view, flipped or not, and whether it falls inside the content; null while the window is not up.
+     *
+     * @return array{0: float, 1: float, 2: bool}|null
+     */
+    public function contentPoint(NSPoint $inWindow): ?array
+    {
+        $view = $this->window?->contentView();
+        $results = null;
+
+        if($view)
+        {
+            $point = $view->convertPointFromView($inWindow, null);
+            $bounds = $view->bounds();
+            $x = $point->x - $bounds->x;
+            $y = $view->isFlipped() ? $point->y - $bounds->y : ($bounds->y + $bounds->height) - $point->y;
+            $results = [$x, $y, ($x >= 0.0) && ($y >= 0.0) && ($x <= $bounds->width) && ($y <= $bounds->height)];
+        }
+
+        return $results;
+    }
+
+    /**
+     * The height of the window's content in points, against which AppKit's bottom-up positions are
+     * turned to top-down ones; 0 while it is not up.
+     */
+    public function contentHeight(): float
+    {
+        return $this->window?->contentView()?->bounds()->height ?? 0.0;
+    }
+
+    /**
+     * Has the staged window's view compose text and call $text with what is committed, or stop with
+     * null.
+     *
+     * @param \Closure(string): void|null $text
+     * @return bool false when the window is not staged
+     */
+    public function textEntry(?\Closure $text): bool
+    {
+        $view = ($this->status() == ProvisioningStatus::STAGED) ? $this->window?->contentView() : null;
+
+        if($view instanceof ObjCFocusView)
+        {
+            $this->api()->composeText($view, $text);
+        }
+
+        return $view instanceof ObjCFocusView;
     }
 
     protected function applyTitle(string $title): void

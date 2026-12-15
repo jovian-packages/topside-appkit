@@ -30,6 +30,7 @@
         "venusian-surface/drawing": "^0.11.6",
         "venusian-surface/fonts": "^0.11.6",
         "venusian-surface/images": "^0.11.6",
+        "venusian-surface/input": "^0.11.6",
         "venusian-surface/painting": "^0.11.6",
         "venusian-surface/toolkits": "^0.11.6",
         "venusian-surface/windowing": "^0.11.6",

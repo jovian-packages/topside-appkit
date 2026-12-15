@@ -3,6 +3,8 @@
 namespace Jovian\UIToolkits\Appkit\Providers;
 
 use ReflectionException;
+use Surface\Input\InputManager;
+use Jovian\UIToolkits\Appkit\Input\AppkitInput;
 use Surface\Fonts\FontLoadingManager;
 use Surface\Fonts\TextSettingManager;
 use Voyager\Contracts\Core\FrameworkCore;
@@ -22,6 +24,7 @@ class AppkitServiceProvider extends ServiceProvider
         $this->registerSingletons();
         $this->registerFontLoader();
         $this->registerTextSetter();
+        $this->registerInput();
     }
 
     public function boot(): void
@@ -105,6 +108,21 @@ class AppkitServiceProvider extends ServiceProvider
             fn(TextSettingManager $setters) => $setters->extend(
                 'core-graphics',
                 fn(FrameworkCore $app) => new CoreTextText($app),
+            ),
+        );
+    }
+
+    /**
+     * Adds AppKit's input driver to topside's manager, for the keys and mouse of AppKit's windows, staged
+     * or holding widgets, and for game controllers.
+     */
+    protected function registerInput(): void
+    {
+        $this->callAfterResolving(
+            InputManager::class,
+            fn(InputManager $drivers) => $drivers->extend(
+                'appkit',
+                fn(FrameworkCore $app) => new AppkitInput($app->make(AppkitWindowBridge::class)),
             ),
         );
     }

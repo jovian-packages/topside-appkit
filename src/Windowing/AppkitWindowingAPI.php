@@ -11,6 +11,7 @@ use NSWindow;
 use CFRunLoop;
 use NSEventMask;
 use NSEventType;
+use ObjCFocusView;
 use ObjCStageWindow;
 use CFFileDescriptor;
 use NSWindowStyleMask;
@@ -108,8 +109,9 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
     }
 
     /**
-     * A hidden, centered window with these options. It may take the keyboard with or without its borders.
-     * For a surface, its whole content is one layer-backed view.
+     * A hidden, centered window with these options. It may take the keyboard with or without its borders,
+     * and hears the mouse move. For a surface, its whole content is one layer-backed view that takes the
+     * keyboard: it has the keys AppKit would otherwise answer with a beep, and composes text when asked.
      */
     public function createWindow(WindowOptions $options, ?DrawingSurface $surface = null): NSWindow
     {
@@ -134,14 +136,51 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
         $window->setTitle($options->title);
         $window->center();
 
+        $window->setAcceptsMouseMovedEvents(true);
+
         if($surface)
         {
-            $view = NSView::initWithFrame(new NSRect(0, 0, $options->width, $options->height));
+            $view = ObjCFocusView::initWithFrame(new NSRect(0, 0, $options->width, $options->height));
             $view->setWantsLayer(true);
+            $view->on('acceptsFirstResponder', fn(): bool => true);
+            $this->composeText($view, null);
             $window->setContentView($view);
+            $window->makeFirstResponder($view);
         }
 
         return $window;
+    }
+
+    /**
+     * Has a surface's view hand each key to its input context, which composes dead keys and input
+     * methods and calls $text with what is committed; with null, the view takes each key and composes
+     * nothing. Either way a key is taken, so AppKit does not beep for it.
+     *
+     * @param \Closure(string): void|null $text
+     */
+    public function composeText(ObjCFocusView $view, ?\Closure $text): void
+    {
+        if($text)
+        {
+            $view->on('keyDown:', function(NSEvent $event) use ($view): bool {
+                $view->interpretKeyEvents([$event]);
+
+                return true;
+            });
+            $view->on('insertText:replacementRange:', function(string $inserted) use ($text): bool {
+                $text($inserted);
+
+                return true;
+            });
+        }
+        else
+        {
+            $view->on('keyDown:', fn(NSEvent $event): bool => true);
+            $view->off('insertText:replacementRange:');
+        }
+
+        // A command such as moveLeft: from a composed key is the application's to read from the key itself.
+        $view->on('doCommandBySelector:', fn(string $selector): bool => true);
     }
 
     /**
