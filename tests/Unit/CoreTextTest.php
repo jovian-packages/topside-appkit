@@ -13,6 +13,7 @@ use Surface\Contracts\Drawing\Commands\FontSource;
 use Surface\Contracts\Drawing\Commands\LinearGradient;
 use Surface\Painting\Testing\SceneLog as RecordingLog;
 use Jovian\UIToolkits\Appkit\Fonts\CoreTextText;
+use Jovian\UIToolkits\Appkit\Fonts\CoreTextFontsAPI;
 use Jovian\UIToolkits\Appkit\Painting\CoreGraphicsPaintingBridge;
 
 require_once dirname(__DIR__).'/Fixtures/text-check.php';
@@ -154,17 +155,27 @@ it('sets no line when the font\'s file is not there, and says why', function () 
         ->and($log->logged('Text was not set: Core Text refused it in font [/no/such/font.ttf] at size [32].'))->toBeTrue();
 });
 
-it('sets a variable font\'s default face as its regular, and a named instance of it as another face', function () {
+it('sets a variable font with its default face or the requested named instance', function () {
     $log = new RecordingLog();
     $text = new CoreTextText(makeCoreTextApp($log));
     $file = '/System/Library/Fonts/SFNS.ttf';
 
-    $regular = $text->line('Hamburgefonstiv', new FontSource($file), 32.0);
-    $first = $text->line('Hamburgefonstiv', new FontSource($file, 0, [], 1), 32.0);
+    // The named instances shipped with macOS vary. Measure the file's default face
+    // and its first named descriptor directly, independently of FontSource selection.
+    $url = NSURL::fileURLWithPath($file);
+    $graphics = CGFont::createWithDataProvider(CGDataProvider::createWithURL($url));
+    $default = CTFont::createWithGraphicsFont($graphics, 32.0, null, null);
+    $first = CTFont::createWithFontDescriptor(CTFontManagerCreateFontDescriptorsFromURL($url)[0], 32.0, null);
+    $api = new CoreTextFontsAPI();
+    $sample = 'Hamburgefonstiv';
 
-    // The file's first named instance is a compressed one, far narrower than the regular.
+    foreach ([$default, $first] as $instance => $font) {
+        $expected = $api->measure($api->createLine($font, $sample));
+        $line = $text->line($sample, new FontSource($file, 0, [], $instance), 32.0);
+        expect($line->advance())->toEqualWithDelta($expected['advance'], 0.001);
+    }
+
     expect($log->warnings())->toBe([])
-        ->and($regular->advance())->toBeGreaterThan($first->advance() * 2)
         ->and($text->line('Hamburgefonstiv', new FontSource($file, 0, [], 9999), 32.0))->toBeNull()
         ->and($text->line('Hamburgefonstiv', new FontSource('/System/Library/Fonts/Helvetica.ttc', 1, [], 1), 32.0))->toBeNull();
 });

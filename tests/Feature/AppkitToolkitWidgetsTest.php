@@ -179,7 +179,6 @@ it('builds every registered AppKit primitive, reads values back natively, raises
         // Real WebView (WKWebView)
         $wv = $root->webView('wv', null);
         expect($wv->native())->toBeInstanceOf(WKWebView::class);
-        $wv->loadHtml('<html><body>Hi</body></html>');
 
         // Containers: Row, Overlay, ScrollView, SplitView, TabView, Grid, Flow, Fixed
         $row = $root->row('r', 4);
@@ -252,7 +251,7 @@ it('builds every registered AppKit primitive, reads values back natively, raises
         }
         $earlier = $toolkitBridge->mailbox()->drain();
 
-        $wv->loadHtml('<html><body>Again</body></html>');
+        $wv->loadHtml('<html><body>Hi</body></html>');
 
         $app = NSApplication::sharedApplication();
         $app->setActivationPolicy(NSApplicationActivationPolicy::REGULAR);
