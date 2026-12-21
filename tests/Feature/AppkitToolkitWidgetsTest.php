@@ -13,6 +13,7 @@ use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Toolkits\UI\TableColumn;
 use Surface\Contracts\Toolkits\UI\TreeNode;
 use Surface\Contracts\Toolkits\Mail\Views\AudioEnded;
+use Surface\Contracts\Toolkits\Mail\Views\AudioFailed;
 use Surface\Contracts\Toolkits\Mail\Views\AudioPlaying;
 use Surface\Contracts\Toolkits\Mail\Views\ButtonClicked;
 use Surface\Contracts\Toolkits\Mail\Views\VideoEnded;
@@ -343,7 +344,9 @@ it('builds every registered AppKit primitive, reads values back natively, raises
 
         // A video and a recording, muted, play with their controls to the end. AVKit's own button pauses
         // the player without the widget being asked.
-        $recording = tempnam(sys_get_temp_dir(), 'recording').'.wav';
+        $recording = tempnam(sys_get_temp_dir(), 'recording');
+        rename($recording, $recording.'.wav');
+        $recording .= '.wav';
         file_put_contents($recording, 'RIFF'.pack('V', 16036).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16)
             .'data'.pack('V', 16000).str_repeat("\0", 16000));
 
@@ -364,25 +367,37 @@ it('builds every registered AppKit primitive, reads values back natively, raises
                 }
             }
         };
-        $until($video, VideoPlaying::class);
-        AVPlayerView::fromPointer($video->native()->pointer())->player()->pause();
-        $until($video, VideoPaused::class);
-        expect($video->isPlaying())->toBeFalse()
-            ->and($video->duration())->toBe(1.0)
-            ->and($audio->native()->isHidden())->toBeFalse()
-            ->and($audio->native()->frame()->height)->toBe(44.0);
-        $video->seek(0.5)->play();
-        $until($video, VideoEnded::class);
-        $until($audio, AudioEnded::class);
-        unlink($recording);
 
-        expect($heard[$video->path()])->toBe([VideoPlaying::class, VideoPaused::class, VideoPlaying::class, VideoEnded::class])
-            ->and($heard[$audio->path()])->toBe([AudioPlaying::class, AudioEnded::class])
-            ->and($heard[$missing->path()])->toBe([VideoFailed::class]);
+        if (extension_loaded('avkit')) {
+            $until($video, VideoPlaying::class);
+            AVPlayerView::fromPointer($video->native()->pointer())->player()->pause();
+            $until($video, VideoPaused::class);
+            expect($video->isPlaying())->toBeFalse()
+                ->and($video->duration())->toBe(1.0)
+                ->and($audio->native()->isHidden())->toBeFalse()
+                ->and($audio->native()->frame()->height)->toBe(44.0);
+            $video->seek(0.5)->play();
+            $until($video, VideoEnded::class);
+            $until($audio, AudioEnded::class);
+
+            expect($heard[$video->path()])->toBe([VideoPlaying::class, VideoPaused::class, VideoPlaying::class, VideoEnded::class])
+                ->and($heard[$audio->path()])->toBe([AudioPlaying::class, AudioEnded::class])
+                ->and($heard[$missing->path()])->toBe([VideoFailed::class]);
+        } else {
+            $until($video, VideoFailed::class);
+            $until($audio, AudioFailed::class);
+            expect($heard[$video->path()])->toBe([VideoFailed::class])
+                ->and($heard[$audio->path()])->toBe([AudioFailed::class])
+                ->and($video->isPlaying())->toBeFalse()
+                ->and($audio->isPlaying())->toBeFalse();
+        }
 
         $window->close();
         expect($window->status())->toBe(ProvisioningStatus::UNPROVISIONED);
     } finally {
+        if (isset($recording) && is_file($recording)) {
+            unlink($recording);
+        }
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
     }

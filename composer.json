@@ -40,6 +40,8 @@
     },
     "require-dev": {
         "ext-avkit": "^0.12.0",
+        "ext-kqueue": "^0.12.0",
+        "ext-posi": "^0.12.0",
         "pestphp/pest": "^5",
         "venusian/framework": "^0.12.0",
         "venusian/topside": "^0.12.0"

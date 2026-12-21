@@ -11,6 +11,7 @@ use Surface\Contracts\Drawing\Commands\Rect;
 use Surface\Contracts\Drawing\SurfaceGeometry;
 use Surface\Contracts\Painting\PaintsMemory;
 use Surface\Contracts\Toolkits\UI\Fill;
+use Surface\Contracts\Toolkits\UI\Size;
 use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Drawing\NativeHandleKind;
 use Surface\Contracts\Windowing\WindowOptions;
@@ -113,7 +114,8 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
 
         $kit = $toolkitBridge->kit($window);
         $root = $kit->column('root');
-        $fill = Style::empty()->withFill(Fill::BOTH);
+        // Neither canvas has an intrinsic height. Give both room to draw in the same column.
+        $fill = Style::empty()->withFill(Fill::BOTH)->withMinSize(new Size(64, 64));
 
         // A shader surface: claimed when the canvas is built, attached once the view is in the window.
         $shader = new ShaderSurface();
