@@ -1,5 +1,12 @@
 # jovian/topside-appkit Update Log
 
+## 2026-12-21
+* **0.12.0**: promoted with venusian/topside and venusian/framework 0.12. Requires `ext-appkit`, `venusian-surface/*` and `venusian-voyager/*` at ^0.12.0, plus `venusian-surface/nuts-and-bolts` for `Color`; Pest 5; CI clones the 0.12.x branches. The sleeper tests assert that the pipe, not the guard timer, ends the loop's wait, with no wall-clock bounds. The thread-route tests skip without ext-parallel. `Feature/AppkitStagedPixelsTest` no longer asserts the main menu, which only a fresh process has none of. [overview](/overview.md)
+
+## 2026-12-15
+* **Media**: `AppkitVideo` and `AppkitAudio`, over `AVPlayerView` by its address (design `designs/media.md` in venusian/topside, step 6). ext-avkit 0.11.4 is suggested. `Feature/AppkitToolkitWidgetsTest` plays both, muted, in its one window. [overview](/overview.md)
+* **Media size**: the players hold their size at 750, not 260. In a column with more than its window could hold, the recording was squeezed below its 44 while the buttons kept their size; `Feature/AppkitToolkitWidgetsTest` read 43. [overview](/overview.md)
+
 ## 2026-12-14
 * **Input**: `AppkitInput`, topside's `appkit` input driver: one local event monitor for keys, modifiers and the mouse of AppKit's windows, a staged window's content made an `ObjCFocusView` that takes keys and composes text on request, and game controllers through GameController while online. Requires `venusian-surface/input`. [input](/input.md)
 * **Presenting**: a staged window with a pixel surface states `ARGB8888` and shows frames as its content view's layer's contents; the canvas shows them the same way (design `designs/presenting.md` in venusian/topside, step 8). Both go through `Drawing\LayerPixels`, a ring of up to three `IOSurface`s: setting an image as the contents had Core Animation upload all of it each frame, 13.5 ms for a 2048 × 1592 window on an M1 Pro. Each frame goes into a surface the window server is not using, brought up to date with the rectangles of the frames it missed. Refusals are logged with their reason. [overview](/overview.md)

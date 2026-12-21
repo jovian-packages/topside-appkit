@@ -47,7 +47,7 @@ jobs:
           scan_dir="$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')"
           mkdir -p "$scan_dir"
           for ext in appkit avkit metal; do
-            git clone --depth 1 --branch 0.11.x "https://github.com/php-io-extensions/$ext.git" "../ext-$ext"
+            git clone --depth 1 --branch 0.12.x "https://github.com/php-io-extensions/$ext.git" "../ext-$ext"
             (cd "../ext-$ext" && phpize && ./configure "--enable-$ext" && make -j"$(sysctl -n hw.ncpu)")
             if [ "$ext" = appkit ]; then (cd "../ext-$ext" && sudo make install-headers); fi
             echo "extension=$(cd "../ext-$ext" && pwd)/modules/$ext.so" > "$scan_dir/30-$ext.ini"
@@ -55,7 +55,7 @@ jobs:
           done
 
       - name: Checkout venusian/topside
-        run: git clone --depth 1 --branch 0.11.x https://github.com/VenusianPHP/topside.git ../topside
+        run: git clone --depth 1 --branch 0.12.x https://github.com/VenusianPHP/topside.git ../topside
 
       - name: Resolve venusian/topside from the checkout
         run: |

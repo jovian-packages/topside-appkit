@@ -176,18 +176,6 @@ it('shows a pixel surface as its layer\'s contents, an IOSurface: its format, wh
     expect($requested)->toBe(1)
         ->and($window->status())->toBe(ProvisioningStatus::STAGED);
 
-    // With no main menu of its own the application was given one whose item quits it on Cmd+Q. That
-    // terminate: is answered with a close request on the window, and the process carries on.
-    $quit = $application->mainMenu()?->itemAtIndex(0)?->submenu();
-
-    expect($quit?->itemAtIndex(0)?->title())->toBe('Quit Staged Pixels')
-        ->and($quit?->itemAtIndex(0)?->keyEquivalent())->toBe('q');
-
-    $quit->performActionForItemAtIndex(0);
-
-    expect($requested)->toBe(2)
-        ->and($window->status())->toBe(ProvisioningStatus::STAGED);
-
     // At a new size the first frame is shown whole, whatever it names.
     $native->setContentSize(new NSSize(200.0, 150.0));
 
@@ -203,7 +191,7 @@ it('shows a pixel surface as its layer\'s contents, an IOSurface: its format, wh
         ->and($surface->present($white))->toBeTrue(implode(' ', $this->log->records))
         ->and(stagedShown($native, $grown->width - 1, $grown->height - 1))->toBe('ffffffff');
 
-    // Closing takes the pixels off the layer; going offline gives back the delegate and the menu.
+    // Closing takes the pixels off the layer; going offline gives back the delegate.
     $layer = $native->contentView()->layer();
     $window->close();
 
@@ -211,8 +199,7 @@ it('shows a pixel surface as its layer\'s contents, an IOSurface: its format, wh
         ->and($surface->status())->toBe(AttachmentStatus::DETACHED)
         ->and($layer->contents())->toBeNull()
         ->and($bridge->takeOffline())->toBeTrue()
-        ->and($application->delegate())->toBeNull()
-        ->and($application->mainMenu())->toBeNull();
+        ->and($application->delegate())->toBeNull();
 
     $bridge->bringOnline();
 })->skip(! extension_loaded('posi'), 'the test paints frames into memory ext-posi holds');

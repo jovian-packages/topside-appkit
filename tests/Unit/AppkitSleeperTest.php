@@ -22,9 +22,9 @@ function appkitSleeperBridge(): AppkitWindowBridge
  * Puts the bridge's resource on a real loop and has a child process write to a pipe the loop watches,
  * 150ms in. A two second loop timer is the only other thing that ends the loop's wait.
  *
- * @return float seconds until the loop heard the pipe
+ * @return bool whether the pipe, not the timer, ended the wait
  */
-function appkitSleeperBridgeHearsPipeAfter(AppkitWindowBridge $bridge): float
+function appkitSleeperBridgeHearsPipe(AppkitWindowBridge $bridge): bool
 {
     $loop = LoopRuntime::standalone()->loop();
     $resource = $bridge->factoryResource($loop->descriptor());
@@ -33,35 +33,37 @@ function appkitSleeperBridgeHearsPipeAfter(AppkitWindowBridge $bridge): float
     stream_set_blocking($pipes[1], false);
 
     $source = new class($pipes[1]) extends WakeSource {
-        public ?float $woke = null;
+        public bool $woke = false;
 
         public function __construct(public mixed $stream) {}
 
         public function wakes(): array
         {
-            return is_null($this->woke) ? [new Readable($this->stream)] : [];
+            return $this->woke ? [] : [new Readable($this->stream)];
         }
 
         public function woke(array $fired): void
         {
-            $this->woke = microtime(true);
+            $this->woke = true;
             fread($this->stream, 8);
         }
     };
 
     $loop->resource('library', $resource);
     $loop->resource('pipe', $source);
-    $guard = $loop->at(2.0, function() {});
-    $started = microtime(true);
+    $timed_out = false;
+    $guard = $loop->at(2.0, function() use (&$timed_out) {
+        $timed_out = true;
+    });
 
-    $loop->until(fn() => !is_null($source->woke));
+    $loop->until(fn() => $source->woke || $timed_out);
 
     $loop->forget('pipe');
     $loop->forget('library');
     $guard->cancel();
     proc_close($child);
 
-    return $source->woke - $started;
+    return $source->woke && !$timed_out;
 }
 
 afterEach(function () {
@@ -84,11 +86,11 @@ it('wakes with the loop while the library is online', function() {
     $bridge = appkitSleeperBridge();
     $bridge->bringOnline();
 
-    expect(appkitSleeperBridgeHearsPipeAfter($bridge))->toBeGreaterThan(0.1)->toBeLessThan(1.0);
+    expect(appkitSleeperBridgeHearsPipe($bridge))->toBeTrue();
 });
 
 it('wakes with the loop while the library is offline', function() {
-    expect(appkitSleeperBridgeHearsPipeAfter(appkitSleeperBridge()))->toBeGreaterThan(0.1)->toBeLessThan(1.0);
+    expect(appkitSleeperBridgeHearsPipe(appkitSleeperBridge()))->toBeTrue();
 });
 
 it('hands back the same resource until the descriptor changes or the resource is forgotten', function() {

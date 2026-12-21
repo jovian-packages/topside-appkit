@@ -93,7 +93,7 @@ it('paints the line through the thread route as it paints it here', function () 
 
     expect($run['timed_out'])->toBeFalse('The thread route hung.')
         ->and($run['result'])->toBe(['error' => null, 'pixels' => $here, 'ink' => true], $run['output']);
-});
+})->skip(! extension_loaded('parallel'), 'the thread route runs in a parallel\\Runtime, which needs ext-parallel on a thread-safe PHP');
 
 it('paints the line through the process route as it paints it here', function () {
     $here = md5(paintCoreTextLineHere()['pixels']);
@@ -134,7 +134,10 @@ it('sets a paragraph to a width with core text, and its core graphics painter dr
 it('paints the paragraph through the thread and process routes as it paints it here', function () {
     $here = md5(paintCoreTextLineHere(paragraph: TextAlign::LEFT)['pixels']);
 
-    foreach (['thread', 'process'] as $route) {
+    // The thread route runs in a parallel\Runtime, which needs ext-parallel on a thread-safe PHP.
+    $routes = extension_loaded('parallel') ? ['thread', 'process'] : ['process'];
+
+    foreach ($routes as $route) {
         $run = WatchedScript::run(dirname(__DIR__).'/Fixtures/routed-text.php', [$route, 'paragraph'], 60.0);
 
         expect($run['timed_out'])->toBeFalse("The {$route} route hung.")

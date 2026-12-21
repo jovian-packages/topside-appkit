@@ -11,6 +11,8 @@ use Surface\Contracts\Toolkits\UI\TKLink;
 use Surface\Contracts\Toolkits\UI\TKTree;
 use Surface\Contracts\Toolkits\UI\TKFixed;
 use Surface\Contracts\Toolkits\UI\TKImage;
+use Surface\Contracts\Toolkits\UI\TKAudio;
+use Surface\Contracts\Toolkits\UI\TKVideo;
 use Surface\Contracts\Toolkits\UI\TKLabel;
 use Surface\Contracts\Toolkits\UI\TKTable;
 use Surface\Contracts\Toolkits\UI\TKSpacer;
@@ -46,6 +48,8 @@ use Jovian\UIToolkits\Appkit\UI\AppkitLink;
 use Jovian\UIToolkits\Appkit\UI\AppkitTree;
 use Jovian\UIToolkits\Appkit\UI\AppkitFixed;
 use Jovian\UIToolkits\Appkit\UI\AppkitImage;
+use Jovian\UIToolkits\Appkit\UI\AppkitAudio;
+use Jovian\UIToolkits\Appkit\UI\AppkitVideo;
 use Jovian\UIToolkits\Appkit\UI\AppkitLabel;
 use Jovian\UIToolkits\Appkit\UI\AppkitTable;
 use Jovian\UIToolkits\Appkit\UI\AppkitSpacer;
@@ -123,6 +127,8 @@ class AppkitToolkitBridge extends ToolkitLibraryConnectionBridge
             ->registerPrimitive(TKTable::class, AppkitTable::class)
             ->registerPrimitive(TKTree::class, AppkitTree::class)
             ->registerPrimitive(TKWebView::class, AppkitWebView::class)
+            ->registerPrimitive(TKVideo::class, AppkitVideo::class)
+            ->registerPrimitive(TKAudio::class, AppkitAudio::class)
             ->registerPrimitive(TKSpacer::class, AppkitSpacer::class)
             ->registerPrimitive(TKCanvas::class, AppkitCanvas::class);
     }

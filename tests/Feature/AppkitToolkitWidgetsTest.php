@@ -11,9 +11,14 @@ use Surface\Contracts\Toolkits\UI\Fill;
 use Surface\Contracts\Toolkits\UI\Size;
 use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Toolkits\UI\TableColumn;
-use Surface\Contracts\Toolkits\UI\TKVideo;
 use Surface\Contracts\Toolkits\UI\TreeNode;
+use Surface\Contracts\Toolkits\Mail\Views\AudioEnded;
+use Surface\Contracts\Toolkits\Mail\Views\AudioPlaying;
 use Surface\Contracts\Toolkits\Mail\Views\ButtonClicked;
+use Surface\Contracts\Toolkits\Mail\Views\VideoEnded;
+use Surface\Contracts\Toolkits\Mail\Views\VideoFailed;
+use Surface\Contracts\Toolkits\Mail\Views\VideoPaused;
+use Surface\Contracts\Toolkits\Mail\Views\VideoPlaying;
 use Surface\Contracts\Toolkits\Mail\Views\RowSelected;
 use Surface\Contracts\Toolkits\Mail\Views\WebViewLoaded;
 use Surface\Contracts\Toolkits\Mail\Views\SplitMoved;
@@ -57,8 +62,6 @@ it('builds every registered AppKit primitive, reads values back natively, raises
     $toolkitBridge = new AppkitToolkitBridge($app);
 
     try {
-        expect($toolkitBridge->primitiveFor(TKVideo::class))->toBeNull();
-
         $window = $windowBridge->window('main');
         expect($window->open(new WindowOptions(title: 'G3/G4 AppKit', width: 520, height: 420)))->toBeTrue();
 
@@ -337,6 +340,45 @@ it('builds every registered AppKit primitive, reads values back natively, raises
             ->and($classes)->toContain(Toggled::class)
             ->and($classes)->toContain(WindowResized::class)
             ->and($classes)->toContain(WindowCloseRequested::class);
+
+        // A video and a recording, muted, play with their controls to the end. AVKit's own button pauses
+        // the player without the widget being asked.
+        $recording = tempnam(sys_get_temp_dir(), 'recording').'.wav';
+        file_put_contents($recording, 'RIFF'.pack('V', 16036).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16)
+            .'data'.pack('V', 16000).str_repeat("\0", 16000));
+
+        $media = $root->column('media', spacing: 6);
+        $video = $media->video('clip', dirname(__DIR__).'/Fixtures/red-then-blue.mp4');
+        $video->setMuted(true)->setControls(true)->play();
+        $audio = $media->audio('talk', $recording);
+        expect($audio->native()->isHidden())->toBeTrue();
+        $audio->setMuted(true)->setControls(true)->play();
+        $missing = $media->video('missing', '/no/such/film.mp4');
+
+        $heard = [];
+        $until = static function (object $widget, string $class) use ($windowBridge, $toolkitBridge, &$heard): void {
+            for ($turn = 0; $turn < 500 && !in_array($class, $heard[$widget->path()] ?? [], true); $turn++) {
+                $windowBridge->commit(0.02);
+                foreach ($toolkitBridge->mailbox()->drain() as $m) {
+                    $heard[$m->path ?? ''][] = $m::class;
+                }
+            }
+        };
+        $until($video, VideoPlaying::class);
+        AVPlayerView::fromPointer($video->native()->pointer())->player()->pause();
+        $until($video, VideoPaused::class);
+        expect($video->isPlaying())->toBeFalse()
+            ->and($video->duration())->toBe(1.0)
+            ->and($audio->native()->isHidden())->toBeFalse()
+            ->and($audio->native()->frame()->height)->toBe(44.0);
+        $video->seek(0.5)->play();
+        $until($video, VideoEnded::class);
+        $until($audio, AudioEnded::class);
+        unlink($recording);
+
+        expect($heard[$video->path()])->toBe([VideoPlaying::class, VideoPaused::class, VideoPlaying::class, VideoEnded::class])
+            ->and($heard[$audio->path()])->toBe([AudioPlaying::class, AudioEnded::class])
+            ->and($heard[$missing->path()])->toBe([VideoFailed::class]);
 
         $window->close();
         expect($window->status())->toBe(ProvisioningStatus::UNPROVISIONED);
