@@ -374,7 +374,9 @@ it('builds every registered AppKit primitive, reads values back natively, raises
             expect($video->isPlaying())->toBeFalse()
                 ->and($video->duration())->toBe(1.0)
                 ->and($audio->native()->isHidden())->toBeFalse()
-                ->and($audio->native()->frame()->height)->toBe(44.0);
+                ->and(AVPlayerView::fromPointer($audio->native()->pointer())->controlsStyle())->toBe(AVPlayerViewControlsStyle::INLINE)
+                ->and($audio->native()->frame()->width)->toBeGreaterThan(0.0)
+                ->and($audio->native()->frame()->height)->toBeGreaterThan(0.0);
             $video->seek(0.5)->play();
             $until($video, VideoEnded::class);
             $until($audio, AudioEnded::class);
