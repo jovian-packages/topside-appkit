@@ -1,0 +1,79 @@
+# jovian/topside-appkit
+
+Build a native macOS interface with [Venusian Topside](https://github.com/VenusianPHP/topside). Use AppKit controls and menus, draw into a canvas alongside them, or give a drawing surface a whole window. All three share the application's `NSApplication` and Voyager event loop.
+
+## Requirements
+
+- macOS and a graphical session for windows. CI covers Sequoia and Tahoe on PHP 8.4, 8.5 and 8.6, both NTS and ZTS.
+- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.0`.
+- For audio and video widgets, [ext-avkit](https://github.com/php-io-extensions/avkit) `^0.12.0`. The widgets use AVKit directly. No other Jovian package is required.
+
+## Install
+
+For Homebrew PHP 8.4 NTS on Apple silicon, install the native extension and require the package in your Topside application.
+
+```bash
+brew install php-io-extensions/tap/php8.4-appkit
+composer require jovian/topside-appkit:^0.12.0
+```
+
+Match the [Homebrew formula](https://github.com/php-io-extensions/homebrew-tap) to the PHP running the application. For example, PHP 8.5 ZTS uses `php8.5-zts-appkit` and, for media, `php8.5-zts-avkit`. Run `php --ri appkit` with that interpreter to check the loaded version.
+
+Venusian discovers [AppkitServiceProvider](src/Providers/AppkitServiceProvider.php) through Composer. For a toolkit application using `WindowedMVCApplication`, set this in the application's `.env` and start the app as usual.
+
+```dotenv
+UI_TOOLKITS_DEFAULT_LIBRARY=appkit
+```
+
+## Usage
+
+The toolkit shell opens the main window and attaches its kit to Topside's navigator. If you build the content of an open toolkit window directly, use its `Surface\Toolkits\Kit` to mount a root column.
+
+```php
+$root = $kit->column('root', spacing: 8, padding: 12);
+$root->label('title', 'Recording');
+$root->button('play', 'Play');
+```
+
+The button is an `NSButton`. A click posts `ButtonClicked` with the path `root.play`. The application decides what to play. To add a video to that column with AVKit installed, give the widget a local file or a URL.
+
+```php
+$video = $root->video('preview', $moviePath);
+$video->setControls(true)->setMuted(true)->play();
+```
+
+Pausing with the native controls also updates the widget's playing state and posts `VideoPaused`. Without AVKit, the widget still supplies an empty view. Setting a source posts `VideoFailed` or `AudioFailed`.
+
+## Config
+
+Choose the drivers your application uses. For a staged window, set `WINDOW_STAGES_DEFAULT_LIBRARY=appkit`. For CPU drawing with Core Graphics, set `DEFAULT_PAINTING_ENGINE=core-graphics`.
+
+| Topside setting | Environment variable | Driver |
+|---|---|---|
+| `ui-toolkits.default` | `UI_TOOLKITS_DEFAULT_LIBRARY` | `appkit` |
+| `window-stages.default` | `WINDOW_STAGES_DEFAULT_LIBRARY` | `appkit` |
+| `windowing.default` | `DEFAULT_WINDOWING_ENGINE` | `appkit` |
+| `painting.default` | `DEFAULT_PAINTING_ENGINE` | `core-graphics` |
+| `images.default` | `DEFAULT_IMAGES_ENGINE` | `appkit` |
+| `input.keyboard.default` | `INPUT_KEYBOARD` | `appkit` |
+| `input.pointer.default` | `INPUT_POINTER` | `appkit` |
+| `input.gamepads.default` | `INPUT_GAMEPADS` | `appkit` |
+
+A stage falls back to the windowing default when its own setting is unset. Core Graphics sets text with Core Text. The font loader is registered as `coretext` and the text setter as `core-graphics`.
+
+## Behaviour
+
+- **Windows and canvases.** A staged window hosts a surface directly. A toolkit window can host one in a canvas. Both expose a `COCOA_LAYER` handle and lend no pixel memory. Use `new ShaderSurface()` for a layer-backed painter. AppKit refuses a named creation API such as `new ShaderSurface('metal')`.
+- **Input.** AppKit watches keyboard and pointer events in the application. On a stage, enable text entry for composed text. In a toolkit window the controls handle text entry themselves.
+- **Lifetime.** Close windows before taking the window bridge offline. Release painting targets before disconnecting Core Graphics. Topside's application kernels manage shutdown for you.
+
+## Testing
+
+From a development checkout in a logged-in macOS session, load `ext-appkit`, `ext-avkit`, `ext-kqueue` and `ext-posi` from the 0.12 line. Load `ext-parallel` on ZTS for the painting thread tests. The suite opens real windows.
+
+```bash
+composer install
+php -d memory_limit=128M vendor/bin/pest --ci
+```
+
+The [CI workflow](.github/workflows/tests.yml) also runs the widget test with AVKit disabled. See [SECURITY.md](SECURITY.md) for private reporting and [LICENSE](LICENSE) for the MIT license.
