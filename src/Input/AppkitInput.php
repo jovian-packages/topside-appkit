@@ -9,9 +9,7 @@ use NSEventMask;
 use NSEventType;
 use GCController;
 use GCControllerButtonInput;
-use NSEventModifierFlags;
 use Surface\Contracts\Input\Key;
-use Surface\Contracts\Input\Modifiers;
 use Surface\Contracts\Input\GamepadAxis;
 use Surface\Contracts\Input\PointerSink;
 use Surface\Contracts\Input\KeyboardSink;
@@ -22,6 +20,8 @@ use Surface\Contracts\Input\GamepadSnapshot;
 use Surface\Contracts\Input\WatchesPointers;
 use Surface\Contracts\Input\WatchesKeyboards;
 use Surface\Contracts\Windowing\NativeWindow;
+use Jovian\UIToolkits\Appkit\Concerns\ReadsKeyEvents;
+use Jovian\UIToolkits\Appkit\Concerns\ReadsPointerEvents;
 use Jovian\UIToolkits\Appkit\Windowing\AppkitWindow;
 use Jovian\UIToolkits\Appkit\Windowing\AppkitWindowBridge;
 
@@ -33,6 +33,9 @@ use Jovian\UIToolkits\Appkit\Windowing\AppkitWindowBridge;
  */
 class AppkitInput implements WatchesKeyboards, WatchesPointers, ReadsGamepads
 {
+    use ReadsKeyEvents;
+    use ReadsPointerEvents;
+
     /**
      * @var array<int, array{window: AppkitWindow, keyboard: ?KeyboardSink, pointer: ?PointerSink, modifiers: array<string, Key>, buttons: array<string, PointerButton>}>
      *      by window number; modifiers and buttons are those this driver has said went down and not up
@@ -309,45 +312,30 @@ class AppkitInput implements WatchesKeyboards, WatchesPointers, ReadsGamepads
     }
 
     /**
-     * A modifier key went down or up: AppKit says only that the modifiers changed. The key is let go
-     * when it was held, and went down when its modifier is now on. Caps Lock reports each press as a
-     * change of the lock, so it is a press and a release.
+     * A modifier key went down or up.
      */
     protected function modifier(NSEvent $event): void
     {
         $number = $event->windowNumber();
         $key = Key::fromDarwin($event->keyCode());
         $keyboard = $this->watched[$number]['keyboard'] ?? null;
-        $flags = $event->modifierFlags();
-        $family = match($key) {
-            Key::SHIFT_LEFT, Key::SHIFT_RIGHT => NSEventModifierFlags::SHIFT,
-            Key::CONTROL_LEFT, Key::CONTROL_RIGHT => NSEventModifierFlags::CONTROL,
-            Key::ALT_LEFT, Key::ALT_RIGHT => NSEventModifierFlags::OPTION,
-            Key::META_LEFT, Key::META_RIGHT => NSEventModifierFlags::COMMAND,
-            default => null,
-        };
+        $held = $key && isset($this->watched[$number]['modifiers'][$key->value]);
 
-        if($keyboard && ($key == Key::CAPS_LOCK))
+        foreach($keyboard ? $this->modifierSteps($event, $key, $held) : [] as $down)
         {
-            $keyboard->key($key, true, $this->modifiers($event), false);
-            $keyboard->key($key, false, $this->modifiers($event));
-        }
-        elseif($keyboard && $family && isset($this->watched[$number]['modifiers'][$key->value]))
-        {
-            unset($this->watched[$number]['modifiers'][$key->value]);
-            $keyboard->key($key, false, $this->modifiers($event));
-        }
-        elseif($keyboard && $family && (($flags & $family->value) != 0))
-        {
-            $this->watched[$number]['modifiers'][$key->value] = $key;
-            $keyboard->key($key, true, $this->modifiers($event), false);
+            if($down)
+            {
+                $this->watched[$number]['modifiers'][$key->value] = $key;
+                $keyboard->key($key, true, $this->modifiers($event), false);
+            }
+            else
+            {
+                unset($this->watched[$number]['modifiers'][$key->value]);
+                $keyboard->key($key, false, $this->modifiers($event));
+            }
         }
     }
 
-    /**
-     * AppKit's scrolling is turned as SDL turns it on macOS: x negated, y as it is. A device with
-     * precise deltas reports points, any other one lines.
-     */
     protected function scroll(NSEvent $event): void
     {
         $pointer = $this->watched[$event->windowNumber()]['pointer'] ?? null;
@@ -355,7 +343,7 @@ class AppkitInput implements WatchesKeyboards, WatchesPointers, ReadsGamepads
         if($pointer)
         {
             $this->position($event, $pointer);
-            $pointer->scrolled(-$event->scrollingDeltaX(), $event->scrollingDeltaY(), $event->hasPreciseScrollingDeltas());
+            $pointer->scrolled(...$this->scrollDistance($event));
         }
     }
 
@@ -371,15 +359,7 @@ class AppkitInput implements WatchesKeyboards, WatchesPointers, ReadsGamepads
         $up = in_array($type, [NSEventType::LEFT_MOUSE_UP, NSEventType::RIGHT_MOUSE_UP, NSEventType::OTHER_MOUSE_UP], true);
         $inside = $pointer ? $this->position($event, $pointer, !$down) : false;
 
-        // AppKit names a button only for a press, a release or a drag.
-        $button = ($down || $up) ? match($event->buttonNumber()) {
-            0 => PointerButton::LEFT,
-            1 => PointerButton::RIGHT,
-            2 => PointerButton::MIDDLE,
-            3 => PointerButton::BACK,
-            4 => PointerButton::FORWARD,
-            default => null,
-        } : null;
+        $button = ($down || $up) ? $this->pointerButton($event) : null;
 
         if($button && $down && $inside)
         {
@@ -409,18 +389,6 @@ class AppkitInput implements WatchesKeyboards, WatchesPointers, ReadsGamepads
         }
 
         return $at[2] ?? false;
-    }
-
-    protected function modifiers(NSEvent $event): Modifiers
-    {
-        $flags = $event->modifierFlags();
-
-        return new Modifiers(
-            ($flags & NSEventModifierFlags::SHIFT->value) != 0,
-            ($flags & NSEventModifierFlags::CONTROL->value) != 0,
-            ($flags & NSEventModifierFlags::OPTION->value) != 0,
-            ($flags & NSEventModifierFlags::COMMAND->value) != 0,
-        );
     }
 
     protected function pressed(?GCControllerButtonInput $button): bool

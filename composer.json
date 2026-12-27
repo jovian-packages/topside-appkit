@@ -1,7 +1,7 @@
 {
     "name": "jovian/topside-appkit",
     "description": "AppKit integration for Venusian Topside (A VenusianPHP Framework)",
-    "version": "0.12.0",
+    "version": "0.12.1",
     "type": "library",
     "keywords": [
         "framework",
@@ -25,16 +25,16 @@
     ],
     "require": {
         "php": "~8.4.27||^8.5.12",
-        "ext-appkit": "^0.12.0",
-        "venusian-surface/contracts": "^0.12.0",
-        "venusian-surface/drawing": "^0.12.0",
-        "venusian-surface/fonts": "^0.12.0",
-        "venusian-surface/images": "^0.12.0",
-        "venusian-surface/input": "^0.12.0",
-        "venusian-surface/nuts-and-bolts": "^0.12.0",
-        "venusian-surface/painting": "^0.12.0",
-        "venusian-surface/toolkits": "^0.12.0",
-        "venusian-surface/windowing": "^0.12.0",
+        "ext-appkit": "^0.12.3",
+        "venusian-surface/contracts": "^0.12.1",
+        "venusian-surface/drawing": "^0.12.1",
+        "venusian-surface/fonts": "^0.12.1",
+        "venusian-surface/images": "^0.12.1",
+        "venusian-surface/input": "^0.12.1",
+        "venusian-surface/nuts-and-bolts": "^0.12.1",
+        "venusian-surface/painting": "^0.12.1",
+        "venusian-surface/toolkits": "^0.12.1",
+        "venusian-surface/windowing": "^0.12.1",
         "venusian-voyager/contracts": "^0.12.0",
         "venusian-voyager/nuts-and-bolts": "^0.12.0"
     },
@@ -44,7 +44,7 @@
         "ext-posi": "^0.12.0",
         "pestphp/pest": "^5",
         "venusian/framework": "^0.12.0",
-        "venusian/topside": "^0.12.0"
+        "venusian/topside": "^0.12.1"
     },
     "suggest": {
         "ext-avkit": "Plays <Video> and <Audio> (^0.12.0)"

@@ -2,13 +2,19 @@
 
 namespace Jovian\UIToolkits\Appkit\Windowing;
 
+use Closure;
 use NSDate;
 use NSRect;
 use NSView;
 use NSEvent;
 use NSPoint;
+use NSTimer;
+use Throwable;
+use NSRunLoop;
+use ObjCTarget;
 use NSWindow;
 use CFRunLoop;
+use CFRunLoopObserver;
 use NSEventMask;
 use NSEventType;
 use ObjCFocusView;
@@ -40,24 +46,191 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
      */
     private bool $activationOwed = false;
 
+    /** An event is being sent, or a held call made: AppKit has the thread until it returns. */
+    private bool $dispatching = false;
+
+    /** @var list<array{Closure(): void, Closure(): void}> calls that have AppKit track the mouse, for the next pass of events to make, each with what follows it */
+    private array $held = [];
+
+    /** @var ?Closure(): ?float turns the application's loop once and answers how many seconds until it next has something due */
+    private ?Closure $whileTracking = null;
+
+    /** Called by the run loop, in its event tracking mode, each time it has nothing left and is about to wait. */
+    private ?CFRunLoopObserver $trackingObserver = null;
+
+    /** Wakes the run loop, in its event tracking mode, when the application's loop next has something due. */
+    private ?NSTimer $trackingTimer = null;
+
+    private ?ObjCTarget $trackingTarget = null;
+
+    /** A turn is being made from inside AppKit's tracking loop. */
+    private bool $turning = false;
+
+    /** What a turn made while tracking threw: thrown again once AppKit has handed the thread back. */
+    private ?Throwable $trackingFailure = null;
+
     public function finishLaunching(): void
     {
         $this->application()->finishLaunching();
     }
 
     /**
-     * Sends the application every event it has waiting, then lets its windows update. Waits up to $wait
-     * seconds for the first event and not at all for the ones after it.
+     * Keeps the application's loop turning while AppKit tracks the mouse. A slider being dragged, a
+     * window being resized and an open menu are each followed by a loop of AppKit's own, inside
+     * sendEvent, in the run loop's event tracking mode; until the mouse is let go, processEvents does
+     * not return and the application's loop does not turn.
+     *
+     * An observer in that mode is called each time the run loop has handled what it had and is about
+     * to wait: the application's loop takes its turn there, so what a dragged control reported is heard
+     * before AppKit asks for the next mouse event. A timer in the same mode is moved, after every turn,
+     * to when the application's loop next has something due, and wakes the run loop for it. Outside
+     * tracking neither runs.
+     *
+     * @param Closure(): ?float $turn turns the application's loop once, without waiting, and answers the
+     *                                seconds until it next has something due; null for nothing due
+     */
+    public function whileTracking(Closure $turn): void
+    {
+        $this->whileTracking = $turn;
+
+        if(is_null($this->trackingObserver))
+        {
+            $this->trackingObserver = CFRunLoopObserver::create(null, kCFRunLoopBeforeWaiting, true, 0, function(): void {
+                $this->turnWhileTracking();
+            });
+            CFRunLoop::getMain()->addObserver($this->trackingObserver, NSEventTrackingRunLoopMode);
+
+            $this->trackingTarget = new ObjCTarget(function(): void {
+                $this->turnWhileTracking();
+            });
+            // A repeating timer keeps its place on the run loop after it fires; its interval is never waited
+            // out, since every turn moves its fire date.
+            $this->trackingTimer = NSTimer::timerWithTimeIntervalTargetSelectorUserInfoRepeats(
+                86400.0, $this->trackingTarget, ObjCTarget::ACTION, null, true,
+            );
+            NSRunLoop::mainRunLoop()->addTimerForMode($this->trackingTimer, NSEventTrackingRunLoopMode);
+        }
+    }
+
+    /**
+     * Stops turning the loop while tracking: the observer and the timer are taken off the run loop.
+     */
+    public function stopTracking(): void
+    {
+        $this->trackingObserver?->invalidate();
+        $this->trackingObserver = null;
+        $this->trackingTimer?->invalidate();
+        $this->trackingTimer = null;
+        $this->trackingTarget = null;
+        $this->whileTracking = null;
+        $this->held = [];
+    }
+
+    /**
+     * One turn of the application's loop from inside AppKit's tracking loop, then the timer moved to
+     * when the loop is next due. A turn already under way is not entered again, and what a turn throws
+     * is kept for processEvents to throw, since an exception cannot cross AppKit's frames.
+     */
+    private function turnWhileTracking(): void
+    {
+        if($this->turning || !$this->dispatching || is_null($this->whileTracking) || !is_null($this->trackingFailure))
+        {
+            return;
+        }
+
+        $this->turning = true;
+
+        try
+        {
+            $due = ($this->whileTracking)();
+            $this->trackingTimer?->setFireDate(is_null($due) ? NSDate::distantFuture() : NSDate::dateWithTimeIntervalSinceNow(max(0.0, $due)));
+        }
+        catch(Throwable $failure)
+        {
+            $this->trackingFailure = $failure;
+        }
+        finally
+        {
+            $this->turning = false;
+        }
+    }
+
+    /**
+     * Keeps a call that has AppKit track the mouse until it is done, as popping up a menu does, for
+     * processEvents to make once it has sent the events that wait. The application's loop turns while
+     * AppKit tracks only from there: made from a handler of the loop's own, such a call would stop it.
+     *
+     * @param Closure(): void $tracking
+     * @param Closure(): void $done called after it, with the thread the application's again
+     */
+    public function hold(Closure $tracking, Closure $done): void
+    {
+        $this->held[] = [$tracking, $done];
+    }
+
+    /**
+     * Gives AppKit the thread for one call, with the application's loop turning meanwhile, and then throws
+     * what such a turn threw.
+     *
+     * @param Closure(): void $call
+     */
+    private function giveThread(Closure $call): void
+    {
+        $this->dispatching = true;
+
+        try
+        {
+            $call();
+        }
+        finally
+        {
+            $this->dispatching = false;
+        }
+
+        if($failure = $this->trackingFailure)
+        {
+            $this->trackingFailure = null;
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * Sends the application every event it has waiting, makes the calls held for it, then lets its windows
+     * update. Waits up to $wait seconds for the first event and not at all for the ones after it, nor while
+     * a call is held. What a turn made while AppKit tracked the mouse threw is thrown here, once what held
+     * the thread is done.
      */
     public function processEvents(float $wait): void
     {
+        // Asked from a turn made while AppKit tracks the mouse: the events are AppKit's until it is done.
+        if($this->dispatching)
+        {
+            return;
+        }
+
         $application = $this->application();
-        $expiration = NSDate::dateWithTimeIntervalSinceNow($wait);
+        $expiration = ($this->held === []) ? NSDate::dateWithTimeIntervalSinceNow($wait) : NSDate::distantPast();
 
         while($event = $application->nextEventMatchingMaskUntilDateInModeDequeue(NSEventMask::ANY, $expiration, NSDefaultRunLoopMode, true))
         {
-            $application->sendEvent($event);
+            $this->giveThread(static fn() => $application->sendEvent($event));
             $expiration = NSDate::distantPast();
+        }
+
+        // One held while these run waits for the next pass, so the application's loop has its turn between.
+        for($left = count($this->held); $left > 0; $left--)
+        {
+            [$tracking, $done] = array_shift($this->held);
+
+            try
+            {
+                $this->giveThread($tracking);
+            }
+            finally
+            {
+                $done();
+            }
         }
 
         $application->updateWindows();
@@ -111,7 +284,9 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
     /**
      * A hidden, centered window with these options. It may take the keyboard with or without its borders,
      * and hears the mouse move. For a surface, its whole content is one layer-backed view that takes the
-     * keyboard: it has the keys AppKit would otherwise answer with a beep, and composes text when asked.
+     * keyboard: it has the keys AppKit would otherwise answer with a beep, and composes text when asked. For
+     * widgets, the window keeps its Tab order by where they are. It is told before any is added, since AppKit
+     * works the order out as a view is added to a window that is on screen.
      */
     public function createWindow(WindowOptions $options, ?DrawingSurface $surface = null): NSWindow
     {
@@ -146,6 +321,10 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
             $this->composeText($view, null);
             $window->setContentView($view);
             $window->makeFirstResponder($view);
+        }
+        else
+        {
+            $window->setAutorecalculatesKeyViewLoop(true);
         }
 
         return $window;
@@ -221,23 +400,29 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
     }
 
     /**
-     * Watches a descriptor on the current run loop. When it turns readable, an application-defined event
-     * is put at the head of the queue, which is what ends a wait for the next event.
+     * Ends a wait for the next event, asked from something the run loop called meanwhile: an
+     * application-defined event is put at the head of the queue.
+     */
+    public function endWait(): void
+    {
+        $event = NSEvent::otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
+            NSEventType::APPLICATION_DEFINED, new NSPoint(0, 0), 0, 0.0, 0, null, 0, 0, 0,
+        );
+
+        if($event)
+        {
+            $this->application()->postEventAtStart($event, true);
+        }
+    }
+
+    /**
+     * Watches a descriptor on the current run loop. When it turns readable, the wait for the next event ends.
      *
      * @return CFFileDescriptor|null null when the watch could not be put on the run loop
      */
     public function watchDescriptor(int $descriptor): ?CFFileDescriptor
     {
-        $watch = CFFileDescriptor::create(null, $descriptor, false, function(): void {
-            $event = NSEvent::otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
-                NSEventType::APPLICATION_DEFINED, new NSPoint(0, 0), 0, 0.0, 0, null, 0, 0, 0,
-            );
-
-            if($event)
-            {
-                $this->application()->postEventAtStart($event, true);
-            }
-        });
+        $watch = CFFileDescriptor::create(null, $descriptor, false, fn() => $this->endWait());
 
         $source = $watch?->createRunLoopSource(null, 0);
 

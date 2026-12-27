@@ -78,16 +78,35 @@ trait PlaysWithAVPlayer
      */
     protected function makePlayer(float $width, float $height): void
     {
+        $this->holdAt($this->makePlayerView($width, $height), $width, $height);
+    }
+
+    /**
+     * The player in its AVPlayerView, as the NSView it is; an empty view without ext-avkit.
+     */
+    protected function makePlayerView(float $width, float $height): NSView
+    {
         if (class_exists(AVPlayerView::class)) {
             $this->player = AVPlayer::playerWithPlayerItem(null);
             $this->playerView = AVPlayerView::initWithFrame([0.0, 0.0, $width, $height]);
             $this->playerView->setControlsStyle(AVPlayerViewControlsStyle::NONE);
             $this->playerView->setPlayer($this->player);
-            $this->view = NSView::fromPointer($this->playerView->pointer());
+            $made = NSView::fromPointer($this->playerView->pointer());
         } else {
-            $this->view = NSView::initWithFrame(new NSRect(0, 0, $width, $height));
+            $made = NSView::initWithFrame(new NSRect(0, 0, $width, $height));
         }
 
+        $made->setTranslatesAutoresizingMaskIntoConstraints(false);
+
+        return $made;
+    }
+
+    /**
+     * Takes a view as the widget's own, at a size it holds until its style or its container says another.
+     */
+    protected function holdAt(NSView $view, float $width, float $height): void
+    {
+        $this->view = $view;
         $this->view->setTranslatesAutoresizingMaskIntoConstraints(false);
         $this->width = $this->view->widthAnchor()->constraintEqualToConstant($width);
         $this->height = $this->view->heightAnchor()->constraintEqualToConstant($height);

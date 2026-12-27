@@ -6,6 +6,10 @@ use NSPoint;
 use NSWindow;
 use ObjCDelegate;
 use ObjCFocusView;
+use NSDraggingInfo;
+use NSDragOperation;
+use Jovian\UIToolkits\Appkit\Toolkits\FileDrops;
+use Jovian\UIToolkits\Appkit\Concerns\CountsFromTheTop;
 use Surface\Windowing\Window;
 use Surface\Drawing\PixelSurface;
 use Surface\Contracts\Drawing\PixelFormat;
@@ -25,12 +29,17 @@ use Surface\Contracts\Windowing\StateMachines\WindowState;
 
 class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
 {
+    use CountsFromTheTop;
+
     protected ?NSWindow $window = null;
 
     /** Shows the pixels a pixel surface is handed as the content view's layer's contents. */
     protected ?LayerPixels $pixels = null;
 
     protected ?ObjCDelegate $windowDelegate = null;
+
+    /** Hands files dragged over the window to the primitives that accept them, once one has. */
+    private ?FileDrops $fileDrops = null;
 
     public function toolkit(): string
     {
@@ -79,12 +88,7 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
             {
                 $this->window = $window;
                 $this->title = $options->title;
-                $this->windowDelegate = new ObjCDelegate('NSWindowDelegate');
-                $this->windowDelegate->on('windowShouldClose:', function (): bool {
-                    $this->closeRequested();
-
-                    return false;
-                });
+                $this->windowDelegate = $this->makeDelegate();
                 $this->window->setDelegate($this->windowDelegate);
                 $results = $this->provisioned($becomes);
 
@@ -113,11 +117,78 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
         return $results;
     }
 
+    /**
+     * What answers AppKit for the window: its close button, and a drag over it. AppKit sends a drag only to a
+     * window registered for what it carries, and an NSWindow hands each message of it to its delegate. What
+     * AppKit describes the drag with is read while it asks and not kept.
+     */
+    private function makeDelegate(): ObjCDelegate
+    {
+        $delegate = new ObjCDelegate('NSWindowDelegate', 'NSDraggingDestination');
+        $delegate->on('windowShouldClose:', function (): bool {
+            $this->closeRequested();
+
+            return false;
+        });
+
+        $delegate->on('draggingEntered:', function (NSDraggingInfo $drag): int {
+            $operation = $this->fileDrops?->entered($drag->draggingPasteboard(), $drag->draggingLocation(), $drag->draggingSourceOperationMask());
+            $drag->setNumberOfValidItemsForDrop($this->fileDrops?->count() ?? 0);
+
+            return ($operation ?? NSDragOperation::NONE)->value;
+        });
+        $delegate->on('draggingUpdated:', function (NSDraggingInfo $drag): int {
+            $operation = $this->fileDrops?->moved($drag->draggingLocation(), $drag->draggingSourceOperationMask());
+
+            return ($operation ?? NSDragOperation::NONE)->value;
+        });
+        // Asked again while the pointer rests, a view that changes under it is noticed without a move.
+        $delegate->on('wantsPeriodicDraggingUpdates', static fn (): bool => true);
+        $delegate->on('prepareForDragOperation:', static fn (): bool => true);
+        $delegate->on('performDragOperation:', function (NSDraggingInfo $drag): bool {
+            return $this->fileDrops?->dropped($drag->draggingPasteboard(), $drag->draggingLocation(), $drag->draggingSourceOperationMask()) ?? false;
+        });
+        // Apple does not say which of the two follows files let go where none are taken.
+        $delegate->on('draggingExited:', function (): void {
+            $this->fileDrops?->left();
+        });
+        $delegate->on('draggingEnded:', function (): void {
+            $this->fileDrops?->left();
+        });
+
+        return $delegate;
+    }
+
+    /**
+     * Keeps a call that has AppKit track the mouse until it is done for the bridge's next pass of events.
+     *
+     * @param \Closure(): void $tracking
+     * @param \Closure(): void $done called after it, with the thread the application's again
+     */
+    public function hold(\Closure $tracking, \Closure $done): void
+    {
+        $this->api()->hold($tracking, $done);
+    }
+
+    /**
+     * What hands files dragged over the window to the primitives in it; null while it holds no widgets.
+     */
+    public function fileDrops(): ?FileDrops
+    {
+        if(is_null($this->fileDrops) && ($window = $this->nativeWindow()))
+        {
+            $this->fileDrops = new FileDrops($window, fn() => $this->api()->endWait());
+        }
+
+        return $this->fileDrops;
+    }
+
     public function close(): static
     {
         if($this->window)
         {
             $this->runBeforeClose();
+            $this->fileDrops = null;
             $this->pixels?->release($this->window->contentView()?->layer());
             $this->pixels = null;
             $this->window->setDelegate(null);
@@ -159,10 +230,8 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
 
         if($view)
         {
-            $point = $view->convertPointFromView($inWindow, null);
+            [$x, $y] = $this->pointIn($view, $inWindow);
             $bounds = $view->bounds();
-            $x = $point->x - $bounds->x;
-            $y = $view->isFlipped() ? $point->y - $bounds->y : ($bounds->y + $bounds->height) - $point->y;
             $results = [$x, $y, ($x >= 0.0) && ($y >= 0.0) && ($x <= $bounds->width) && ($y <= $bounds->height)];
         }
 

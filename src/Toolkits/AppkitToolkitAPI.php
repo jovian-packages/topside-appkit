@@ -2,10 +2,16 @@
 
 namespace Jovian\UIToolkits\Appkit\Toolkits;
 
+use NSNumber;
+use CAMediaTimingFunction;
+use CABasicAnimation;
+use CALayer;
+use NSTimer;
 use Closure;
 use NSAlert;
 use NSAlertStyle;
 use NSAnimationContext;
+use NSAppearance;
 use NSApplication;
 use NSButton;
 use NSClickGestureRecognizer;
@@ -19,7 +25,11 @@ use NSLayoutConstraint;
 use NSLayoutConstraintOrientation;
 use NSLineBreakMode;
 use NSObject;
+use NSPoint;
 use NSRect;
+use NSOpenPanel;
+use NSPasteboard;
+use UTType;
 use NSSavePanel;
 use NSStackView;
 use NSTextAlignment;
@@ -28,6 +38,16 @@ use NSURL;
 use NSView;
 use NSWindow;
 use NSWorkspace;
+use Surface\Toolkits\Menus\Menu;
+use Surface\Toolkits\UI\TKPrimitive as BasePrimitive;
+use Jovian\UIToolkits\Appkit\Menus\AppkitContextMenu;
+use Jovian\UIToolkits\Appkit\Windowing\AppkitWindow;
+use Jovian\UIToolkits\Appkit\UI\AppkitButton;
+use Jovian\UIToolkits\Appkit\UI\AppkitCanvas;
+use Jovian\UIToolkits\Appkit\UI\AppkitOverlay;
+use Jovian\UIToolkits\Appkit\UI\AppkitScrollView;
+use Jovian\UIToolkits\Appkit\UI\AppkitColumn;
+use Jovian\UIToolkits\Appkit\UI\AppkitRow;
 use ObjCTarget;
 use CACornerMask;
 use Surface\NutsAndBolts\Color;
@@ -35,20 +55,23 @@ use Surface\Toolkits\ToolkitAPI;
 use Surface\Toolkits\ToolkitLibraryConnectionBridge;
 use Surface\Contracts\Toolkits\Dialogs\Alert;
 use Surface\Contracts\Toolkits\Dialogs\AlertStyle;
+use Surface\Contracts\Toolkits\Dialogs\OpenKind;
+use Surface\Contracts\Toolkits\Dialogs\OpenRequest;
 use Surface\Contracts\Toolkits\Dialogs\SaveRequest;
 use Surface\Contracts\Toolkits\UI\Align;
+use Surface\Contracts\Toolkits\UI\ButtonRole;
 use Surface\Contracts\Toolkits\UI\Cursor;
 use Surface\Contracts\Toolkits\UI\Fill;
 use Surface\Contracts\Toolkits\UI\FontWeight;
 use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Toolkits\UI\TextAlign;
 use Surface\Contracts\Toolkits\UI\TKColumn;
-use Surface\Contracts\Toolkits\UI\TKOverlay;
+use Surface\Contracts\Toolkits\UI\TKLabel;
 use Surface\Contracts\Toolkits\UI\TKPrimitive;
 use Surface\Contracts\Toolkits\UI\TKPrimitiveGroup;
-use Surface\Contracts\Toolkits\UI\TKRow;
 use Surface\Contracts\Toolkits\UI\TKTransition;
 use Surface\Contracts\Toolkits\UI\Transition;
+use Surface\Contracts\Windowing\Appearance;
 use Surface\Contracts\Windowing\MixedFunctionWindow;
 
 class AppkitToolkitAPI extends ToolkitAPI
@@ -56,23 +79,41 @@ class AppkitToolkitAPI extends ToolkitAPI
     /** @var array<string, list<NSLayoutConstraint>> */
     protected array $sizeConstraints = [];
 
-    /** @var array<string, list<NSLayoutConstraint>> */
-    protected array $overlayConstraints = [];
-
-    /** @var array<string, NSLayoutConstraint> */
-    protected array $stretchConstraints = [];
-
     /** @var array<string, array{recognizer: NSClickGestureRecognizer, target: ObjCTarget}> */
     protected array $clickWatchers = [];
 
-    /** @var array<string, array{view: NSView, cursor: Cursor}> */
+    /** @var array<string, array{view: NSView, cursor: Cursor}> each view with a cursor style; DEFAULT for a canvas that has a cursor of its own */
     protected array $cursorViews = [];
+
+    /** The cursor last set for a style, or DEFAULT once the pointer went off its view. */
+    protected Cursor $cursorShown = Cursor::DEFAULT;
 
     /** @var array<string, NSObject> */
     protected array $cursorMonitors = [];
 
     /** @var array<string, NSLayoutConstraint> */
     protected array $transitionConstraints = [];
+
+    /** @var array<string, array{0: NSTimer, 1: ObjCTarget}> a transition's start waiting for its frame, by the view's uuid */
+    protected array $transitionStarts = [];
+
+    /** @var array<string, CALayer> the layer a view's fade or move runs on, by the view's uuid */
+    protected array $transitionLayers = [];
+
+    protected ?AppkitContextMenu $contextMenu = null;
+
+    protected ?AppkitClipboard $clipboard = null;
+
+    /** @var array<string, AppkitDialog> each dialog there is, by the uuid of the column that is its content */
+    protected array $dialogs = [];
+
+    /**
+     * @param NSPasteboard|null $pasteboard what the clipboard is; null for the general one, which every
+     *                                      application shares
+     */
+    public function __construct(
+        protected ?NSPasteboard $pasteboard = null,
+    ) {}
 
     public function mountRootContent(MixedFunctionWindow $window, TKColumn $content): void
     {
@@ -81,7 +122,7 @@ class AppkitToolkitAPI extends ToolkitAPI
 
         if ($nativeWindow instanceof NSWindow && $nativeView instanceof NSView) {
             $nativeWindow->setContentView($nativeView);
-            $this->installCursorMonitor($window, $nativeWindow);
+            $this->installCursorMonitor($window->name(), $nativeWindow);
         }
     }
 
@@ -95,6 +136,105 @@ class AppkitToolkitAPI extends ToolkitAPI
         }
     }
 
+    /**
+     * Set on the window alone. The sheets, panels and alerts on it take it from there.
+     */
+    public function applyAppearance(MixedFunctionWindow $window, Appearance $appearance): bool
+    {
+        $nativeWindow = $window->nativeWindow();
+
+        if (!$nativeWindow instanceof NSWindow) {
+            return false;
+        }
+
+        $nativeWindow->setAppearance(match ($appearance) {
+            Appearance::LIGHT => NSAppearance::appearanceNamed(NSAppearanceNameAqua),
+            Appearance::DARK => NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua),
+            Appearance::SYSTEM => null,
+        });
+
+        return true;
+    }
+
+    public function makeDialog(MixedFunctionWindow $window, TKColumn $content): ?AppkitDialog
+    {
+        $over = $window->nativeWindow();
+        $uuid = $content->uuid();
+
+        if (!$over instanceof NSWindow || !$content->native() instanceof NSView) {
+            return null;
+        }
+
+        $dialog = new AppkitDialog($over, $content, function () use ($uuid): void {
+            $this->removeCursorMonitor($uuid);
+            unset($this->dialogs[$uuid]);
+        });
+        $this->dialogs[$uuid] = $dialog;
+        $this->installCursorMonitor($uuid, $dialog->window());
+
+        return $dialog;
+    }
+
+    /**
+     * The window a primitive is in, or will be once its content is mounted: a dialog's sheet, or the
+     * window its Kit is for.
+     */
+    public function windowFor(TKPrimitive $primitive): ?NSWindow
+    {
+        return ($this->dialogs[self::rootOf($primitive)->uuid()] ?? null)?->window() ?? $primitive->kit()->window()->nativeWindow();
+    }
+
+    /**
+     * Clicks the default button of the content a primitive is in, if it has one that can be clicked.
+     */
+    public function pressDefault(TKPrimitive $from): void
+    {
+        self::defaultButton(self::rootOf($from))?->native()->performClick(null);
+    }
+
+    private static function rootOf(TKPrimitive $primitive): TKPrimitive
+    {
+        while (!is_null($parent = $primitive->parent())) {
+            $primitive = $parent;
+        }
+
+        return $primitive;
+    }
+
+    private static function defaultButton(TKPrimitive $primitive): ?AppkitButton
+    {
+        if (!$primitive->isVisible() || !$primitive->isEnabled()) {
+            return null;
+        }
+
+        if ($primitive instanceof AppkitButton) {
+            return $primitive->role() === ButtonRole::DEFAULT ? $primitive : null;
+        }
+
+        foreach ($primitive instanceof TKPrimitiveGroup ? $primitive->children() : [] as $child) {
+            if (!is_null($button = self::defaultButton($child))) {
+                return $button;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * What a panel or an alert for a window is a sheet on: the dialog open over it, since AppKit would keep
+     * one begun on the window itself until that dialog has gone.
+     */
+    private function sheetHost(MixedFunctionWindow $window): ?NSWindow
+    {
+        $native = $window->nativeWindow();
+
+        if (!$native instanceof NSWindow) {
+            return null;
+        }
+
+        return array_find($this->dialogs, static fn (AppkitDialog $dialog): bool => $dialog->isOn($native))?->window() ?? $native;
+    }
+
     public function applyStyle(TKPrimitive $primitive, Style $style, Style $before): void
     {
         $view = $primitive->native();
@@ -104,7 +244,7 @@ class AppkitToolkitAPI extends ToolkitAPI
 
         $uuid = $primitive->uuid();
 
-        if ($style->minSize !== $before->minSize || $style->maxSize !== $before->maxSize) {
+        if ($style->minSize !== $before->minSize || $style->maxSize !== $before->maxSize || $style->aspectRatio !== $before->aspectRatio) {
             $this->applySizeConstraints($uuid, $view, $style);
         }
 
@@ -112,9 +252,14 @@ class AppkitToolkitAPI extends ToolkitAPI
             $this->applyPlacement($primitive, $view, $style);
         }
 
-        if ($style->padding !== $before->padding && $view instanceof NSStackView && !is_null($style->padding)) {
-            $p = $style->padding;
-            $view->setEdgeInsets(new NSEdgeInsets((float) $p->top, (float) $p->left, (float) $p->bottom, (float) $p->right));
+        if ($style->padding !== $before->padding && !is_null($style->padding)) {
+            if ($primitive instanceof AppkitColumn || $primitive instanceof AppkitRow) {
+                // A column and a row place their children inside their padding, so they are told of it.
+                $primitive->pad($style->padding);
+            } elseif ($view instanceof NSStackView) {
+                $p = $style->padding;
+                $view->setEdgeInsets(new NSEdgeInsets((float) $p->top, (float) $p->left, (float) $p->bottom, (float) $p->right));
+            }
         }
 
         if (
@@ -143,6 +288,9 @@ class AppkitToolkitAPI extends ToolkitAPI
             $nsColor = $this->nsColor($style->color);
             if ($view instanceof NSTextField) {
                 $view->setTextColor($nsColor);
+            } elseif ($view instanceof NSButton) {
+                // A button tints its title and a template image with one color.
+                $view->setContentTintColor($nsColor);
             }
         }
 
@@ -155,16 +303,32 @@ class AppkitToolkitAPI extends ToolkitAPI
         }
 
         if ($style->wrap !== $before->wrap && !is_null($style->wrap) && $view instanceof NSTextField) {
-            $view->setLineBreakMode($style->wrap ? NSLineBreakMode::BY_WORD_WRAPPING : NSLineBreakMode::BY_CLIPPING);
-            $view->setMaximumNumberOfLines($style->wrap ? 0 : 1);
+            $truncated = $primitive instanceof TKLabel && $primitive->truncated();
+
+            if (!$truncated) {
+                $view->setLineBreakMode($style->wrap ? NSLineBreakMode::WORD_WRAPPING : NSLineBreakMode::CLIPPING);
+                $view->setMaximumNumberOfLines($style->wrap ? 0 : 1);
+                // A wrapped label takes the width its layout gives it and grows down: its text's own
+                // width must not hold the layout wider.
+                $view->setContentCompressionResistancePriorityForOrientation(
+                    $style->wrap ? 250.0 : 750.0,
+                    NSLayoutConstraintOrientation::HORIZONTAL,
+                );
+            }
         }
 
         if ($style->tooltip !== $before->tooltip) {
-            $view->setToolTip($style->tooltip);
+            if ($primitive instanceof AppkitCanvas) {
+                $primitive->tooltipStyled();
+            } else {
+                $view->setToolTip($style->tooltip);
+            }
         }
 
         if ($style->cursor !== $before->cursor) {
-            if (is_null($style->cursor) || $style->cursor === Cursor::DEFAULT) {
+            if ($primitive instanceof AppkitCanvas) {
+                $primitive->cursorStyled();
+            } elseif (is_null($style->cursor) || $style->cursor === Cursor::DEFAULT) {
                 unset($this->cursorViews[$uuid]);
             } else {
                 $this->cursorViews[$uuid] = ['view' => $view, 'cursor' => $style->cursor];
@@ -172,6 +336,23 @@ class AppkitToolkitAPI extends ToolkitAPI
         }
     }
 
+    /**
+     * Starts a view's transition.
+     *
+     * Fade and move-right are Core Animation animations added to the view's layer, each with its
+     * own starting and ending value, so they need nothing drawn to start from: a view that was
+     * hidden, or only just built, animates as one on screen does. Fade animates the opacity.
+     * Move-right animates it as well, and moves the layer by the view's width: in from the right
+     * as it appears, out to the right as it goes. The move is on the layer alone, so the layout
+     * that placed the view has nothing to put back. An animation that takes a view away holds its
+     * last frame until the view is hidden.
+     *
+     * Slide-down animates the view's height, and what lies under it moves with it: a constraint
+     * holds the starting height, the window's layout is settled on it, and the height it ends at
+     * is laid out inside an animation group, which is how Auto Layout animates a change of
+     * constraints. A view that slides open is animated a frame after its starting height is laid
+     * out, since that animation does start from what was last drawn.
+     */
     public function beginTransition(TKPrimitive $primitive, Transition $transition, bool $appearing): void
     {
         $view = $primitive->native();
@@ -179,48 +360,114 @@ class AppkitToolkitAPI extends ToolkitAPI
             return;
         }
 
+        $uuid = $primitive->uuid();
+        $this->dropTransition($uuid);
         $view->setWantsLayer(true);
-        NSAnimationContext::beginGrouping();
-        $ctx = NSAnimationContext::currentContext();
-        $ctx->setDuration($transition->seconds);
-        $ctx->setAllowsImplicitAnimation(true);
+        $view->setAlphaValue(1.0);
 
-        if ($transition->kind === TKTransition::FADE) {
-            if ($appearing) {
-                $view->setAlphaValue(0.0);
-                $view->animator()->setAlphaValue(1.0);
-            } else {
-                $view->animator()->setAlphaValue(0.0);
+        if ($transition->kind !== TKTransition::SLIDE_DOWN) {
+            $layer = $view->layer();
+            if (is_null($layer)) {
+                return;
             }
-        } elseif ($transition->kind === TKTransition::SLIDE_DOWN) {
-            $uuid = $primitive->uuid();
-            if (isset($this->transitionConstraints[$uuid])) {
-                $this->transitionConstraints[$uuid]->setActive(false);
+
+            $moving = $transition->kind === TKTransition::MOVE_RIGHT;
+            $pace = match (true) {
+                !$moving => kCAMediaTimingFunctionEaseInEaseOut,
+                $appearing => kCAMediaTimingFunctionEaseOut,
+                default => kCAMediaTimingFunctionEaseIn,
+            };
+            $across = max(1.0, $view->bounds()->width, (float) $view->superview()?->bounds()->width);
+
+            $this->animate($layer, 'topside.fade', 'opacity', $appearing ? 0.0 : 1.0, $appearing ? 1.0 : 0.0, $transition->seconds, $pace, !$appearing);
+            if ($moving) {
+                $this->animate($layer, 'topside.move', 'transform.translation.x', $appearing ? $across : 0.0, $appearing ? 0.0 : $across, $transition->seconds, $pace, !$appearing);
             }
-            $target = $appearing ? max(1.0, $view->fittingSize()->height) : 0.0;
-            $c = $view->heightAnchor()->constraintEqualToConstant($appearing ? 0.0 : max(1.0, $view->bounds()->height));
-            $c->setActive(true);
-            $this->transitionConstraints[$uuid] = $c;
-            $c->setConstant($target);
-            $view->superview()?->layoutSubtreeIfNeeded();
-        } elseif ($transition->kind === TKTransition::MOVE_RIGHT) {
-            $view->animator()->setAlphaValue($appearing ? 1.0 : 0.0);
+            $this->transitionLayers[$uuid] = $layer;
+
+            return;
         }
 
-        NSAnimationContext::endGrouping();
+        $full = max(1.0, $appearing ? $view->fittingSize()->height : $view->bounds()->height);
+        $held = $view->heightAnchor()->constraintEqualToConstant($appearing ? 0.0 : $full);
+        $held->setActive(true);
+        $this->transitionConstraints[$uuid] = $held;
+        $settled = $view->window()?->contentView() ?? $view->superview();
+        $settled?->layoutSubtreeIfNeeded();
+
+        $lead = $appearing ? min(1.0 / 30.0, $transition->seconds / 2.0) : 0.0;
+        $slide = static function () use ($held, $settled, $full, $appearing, $transition, $lead): void {
+            NSAnimationContext::beginGrouping();
+            $ctx = NSAnimationContext::currentContext();
+            $ctx->setDuration(max(0.0, $transition->seconds - $lead));
+            $ctx->setAllowsImplicitAnimation(true);
+            $held->setConstant($appearing ? $full : 0.0);
+            $settled?->layoutSubtreeIfNeeded();
+            NSAnimationContext::endGrouping();
+        };
+
+        if ($lead <= 0.0) {
+            $slide();
+
+            return;
+        }
+
+        $target = new ObjCTarget(function () use ($uuid, $slide): void {
+            unset($this->transitionStarts[$uuid]);
+            $slide();
+        });
+        $timer = NSTimer::scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats($lead, $target, ObjCTarget::ACTION, null, false);
+        $this->transitionStarts[$uuid] = [$timer, $target];
     }
 
+    /**
+     * The transition has run its time: its animations are taken off the layer, the height it was
+     * held at is let go, and the view is as its layout and its own opacity have it.
+     */
     public function endTransition(TKPrimitive $primitive, bool $appeared): void
     {
-        $uuid = $primitive->uuid();
+        $this->dropTransition($primitive->uuid());
+    }
+
+    /**
+     * One property of a layer, animated between two numbers. $held keeps the last frame on screen
+     * once the animation has run, for a view that is hidden next.
+     */
+    private function animate(CALayer $layer, string $key, string $path, float $from, float $to, float $seconds, string $pace, bool $held): void
+    {
+        $animation = CABasicAnimation::animationWithKeyPath($path);
+        $animation->setFromValue(NSNumber::numberWithDouble($from));
+        $animation->setToValue(NSNumber::numberWithDouble($to));
+        $animation->setDuration($seconds);
+        $animation->setTimingFunction(CAMediaTimingFunction::functionWithName($pace));
+        if ($held) {
+            $animation->setFillMode(kCAFillModeForwards);
+            $animation->setRemovedOnCompletion(false);
+        }
+
+        $layer->addAnimationForKey($animation, $key);
+    }
+
+    /**
+     * A transition is called off or has ended: a start still waiting for its frame is cancelled,
+     * the layer's animations are removed, and the height the view was held at is let go.
+     */
+    private function dropTransition(string $uuid): void
+    {
+        if (isset($this->transitionStarts[$uuid])) {
+            $this->transitionStarts[$uuid][0]->invalidate();
+            unset($this->transitionStarts[$uuid]);
+        }
+
+        if (isset($this->transitionLayers[$uuid])) {
+            $this->transitionLayers[$uuid]->removeAnimationForKey('topside.fade');
+            $this->transitionLayers[$uuid]->removeAnimationForKey('topside.move');
+            unset($this->transitionLayers[$uuid]);
+        }
+
         if (isset($this->transitionConstraints[$uuid])) {
             $this->transitionConstraints[$uuid]->setActive(false);
             unset($this->transitionConstraints[$uuid]);
-        }
-
-        $view = $primitive->native();
-        if ($view instanceof NSView && $appeared) {
-            $view->setAlphaValue(1.0);
         }
     }
 
@@ -253,6 +500,33 @@ class AppkitToolkitAPI extends ToolkitAPI
         $this->clickWatchers[$uuid] = ['recognizer' => $recognizer, 'target' => $target];
     }
 
+    /**
+     * AppKit reports a drag to the window, so the window's FileDrops keeps which primitives accept files. A
+     * dialog has none, and takes no drops.
+     */
+    public function watchFileDrops(TKPrimitive $primitive, bool $watching): void
+    {
+        if (isset($this->dialogs[self::rootOf($primitive)->uuid()])) {
+            $bridge = $primitive->kit()->bridge();
+
+            if ($watching && $bridge instanceof ToolkitLibraryConnectionBridge) {
+                $bridge->logFailureOnce('AppKit takes no files dropped on a dialog.');
+            }
+
+            return;
+        }
+
+        $window = $primitive->kit()->window();
+        $view = $primitive->native();
+        $drops = ($window instanceof AppkitWindow) ? $window->fileDrops() : null;
+
+        if (is_null($drops) || !$view instanceof NSView || !$primitive instanceof BasePrimitive) {
+            return;
+        }
+
+        $watching ? $drops->accept($primitive, $view) : $drops->forget($primitive);
+    }
+
     public function openLink(string $url): bool
     {
         $nsUrl = NSURL::URLWithString($url);
@@ -263,10 +537,15 @@ class AppkitToolkitAPI extends ToolkitAPI
         return NSWorkspace::sharedWorkspace()->openURL($nsUrl);
     }
 
+    public function clipboard(): AppkitClipboard
+    {
+        return $this->clipboard ??= new AppkitClipboard($this->pasteboard ?? NSPasteboard::generalPasteboard());
+    }
+
     public function showSaveDialog(MixedFunctionWindow $window, SaveRequest $request, Closure $answered): void
     {
-        $nativeWindow = $window->nativeWindow();
-        if (!$nativeWindow instanceof NSWindow) {
+        $nativeWindow = $this->sheetHost($window);
+        if (is_null($nativeWindow)) {
             $answered(null);
 
             return;
@@ -295,10 +574,64 @@ class AppkitToolkitAPI extends ToolkitAPI
         });
     }
 
+    /**
+     * An NSOpenPanel asks for files, folders or either, one or several.
+     */
+    public function canOpen(OpenRequest $request): bool
+    {
+        return true;
+    }
+
+    /**
+     * An open panel as a sheet on the window, answered with the path of each of its URLs. The kinds of file
+     * that can be picked are the request's extensions that the system knows a type for; with none, any file
+     * can be. A folder can be picked whatever they are.
+     */
+    public function showOpenDialog(MixedFunctionWindow $window, OpenRequest $request, Closure $answered): void
+    {
+        $nativeWindow = $this->sheetHost($window);
+        if (is_null($nativeWindow)) {
+            $answered(null);
+
+            return;
+        }
+
+        $panel = NSOpenPanel::openPanel();
+        $panel->setCanChooseFiles($request->choose !== OpenKind::FOLDERS);
+        $panel->setCanChooseDirectories($request->choose !== OpenKind::FILES);
+        $panel->setAllowsMultipleSelection($request->several);
+        if (!is_null($request->title)) {
+            $panel->setMessage($request->title);
+        }
+        if (!is_null($request->folder)) {
+            $dirUrl = NSURL::fileURLWithPath($request->folder);
+            if (!is_null($dirUrl)) {
+                $panel->setDirectoryURL($dirUrl);
+            }
+        }
+
+        $types = [];
+        foreach ($request->extensions as $extension) {
+            $type = UTType::typeWithFilenameExtension($extension);
+            if (!is_null($type)) {
+                $types[] = $type;
+            }
+        }
+        if ($types !== [] && $request->choose !== OpenKind::FOLDERS) {
+            $panel->setAllowedContentTypes($types);
+        }
+
+        $panel->beginSheetModalForWindowCompletionHandler($nativeWindow, static function (int $result) use ($panel, $answered): void {
+            $answered($result === NSModalResponseOK
+                ? array_map(static fn (NSURL $url): string => (string) $url->path(), $panel->URLs())
+                : null);
+        });
+    }
+
     public function showAlertDialog(MixedFunctionWindow $window, Alert $alert, Closure $answered): void
     {
-        $nativeWindow = $window->nativeWindow();
-        if (!$nativeWindow instanceof NSWindow) {
+        $nativeWindow = $this->sheetHost($window);
+        if (is_null($nativeWindow)) {
             $answered($alert->cancel >= 0 ? $alert->cancel : $alert->default);
 
             return;
@@ -320,6 +653,52 @@ class AppkitToolkitAPI extends ToolkitAPI
         $nsAlert->beginSheetModalForWindowCompletionHandler($nativeWindow, static function (int $code) use ($answered): void {
             $answered(max(0, $code - NSAlertFirstButtonReturn));
         });
+    }
+
+    /**
+     * Pops the menu up on the window's next pass of events. The call that does so returns once the menu has
+     * closed, and what was chosen is answered after it, with the thread the application's again.
+     */
+    public function showContextMenu(TKPrimitive $on, Menu $menu, float $x, float $y, Closure $answered): bool
+    {
+        $window = $on->kit()->window();
+        $view = $on->native();
+
+        if (!$window instanceof AppkitWindow || !$view instanceof NSView) {
+            return false;
+        }
+
+        $this->contextMenu = $opening = new AppkitContextMenu($menu, $view, $x, $y);
+        $window->hold(
+            static function () use ($opening, $on): void {
+                $bridge = $on->kit()->bridge();
+
+                if (!$opening->open() && $bridge instanceof ToolkitLibraryConnectionBridge) {
+                    $bridge->logFailure("AppKit opened no context menu on [{$on->path()}]: its view is in no window.");
+                }
+            },
+            function () use ($opening, $answered): void {
+                if ($this->contextMenu === $opening) {
+                    $this->contextMenu = null;
+                }
+
+                $answered(...($opening->chosen() ?? [null]));
+            },
+        );
+
+        return true;
+    }
+
+    public function closeContextMenu(): void
+    {
+        $this->contextMenu?->cancel();
+        $this->contextMenu = null;
+    }
+
+    /** The menu that is open, or that the next pass of events opens. */
+    public function contextMenu(): ?AppkitContextMenu
+    {
+        return $this->contextMenu;
     }
 
     public function showAboutPanel(MixedFunctionWindow $window, string $name, string $version): void
@@ -355,6 +734,18 @@ class AppkitToolkitAPI extends ToolkitAPI
             }
         }
 
+        // A view's shape is one more constraint, height = width / ratio, so Auto Layout sizes the
+        // view in the same pass that lays the window out: while the window is dragged the height
+        // follows the width with nothing to wait for. Its priority is 490, AppKit's
+        // NSLayoutPriorityDragThatCannotResizeWindow: under a drag of the window's edge (510), so a
+        // shape never stops the window from being made narrower, and under the least and most
+        // sizes, which are required and win where they disagree with it.
+        if (!is_null($style->aspectRatio) && $style->aspectRatio > 0.0) {
+            $shape = $view->heightAnchor()->constraintEqualToAnchorMultiplier($view->widthAnchor(), 1.0 / $style->aspectRatio);
+            $shape->setPriority(490.0);
+            $constraints[] = $shape;
+        }
+
         if ($constraints !== []) {
             $view->setTranslatesAutoresizingMaskIntoConstraints(false);
             NSLayoutConstraint::activateConstraints($constraints);
@@ -362,58 +753,14 @@ class AppkitToolkitAPI extends ToolkitAPI
         }
     }
 
+    /**
+     * Places a view in its parent. An overlay, a column, a row and a scroll view place their own children, each by
+     * the child's fill, align and margin. A view that fills is also let go of its own size, so its
+     * column or row can give it the spare room along the axis.
+     */
     private function applyPlacement(TKPrimitive $primitive, NSView $view, Style $style): void
     {
         $parent = $primitive->parent();
-        $uuid = $primitive->uuid();
-
-        if ($parent instanceof TKOverlay && $parent->native() instanceof NSView) {
-            if (isset($this->overlayConstraints[$uuid])) {
-                NSLayoutConstraint::deactivateConstraints($this->overlayConstraints[$uuid]);
-                unset($this->overlayConstraints[$uuid]);
-            }
-
-            $host = $parent->native();
-            $view->setTranslatesAutoresizingMaskIntoConstraints(false);
-            $m = $style->margin;
-            $top = (float) ($m?->top ?? 0);
-            $right = (float) ($m?->right ?? 0);
-            $bottom = (float) ($m?->bottom ?? 0);
-            $left = (float) ($m?->left ?? 0);
-
-            $c = [];
-            $fillH = $style->fill === Fill::BOTH || $style->fill === Fill::HORIZONTAL;
-            $fillV = $style->fill === Fill::BOTH || $style->fill === Fill::VERTICAL;
-
-            if ($fillH) {
-                $c[] = $view->leadingAnchor()->constraintEqualToAnchorConstant($host->leadingAnchor(), $left);
-                $c[] = $view->trailingAnchor()->constraintEqualToAnchorConstant($host->trailingAnchor(), -$right);
-            } else {
-                $h = $style->align?->horizontal ?? Align::START;
-                $c[] = match ($h) {
-                    Align::CENTER => $view->centerXAnchor()->constraintEqualToAnchor($host->centerXAnchor()),
-                    Align::END => $view->trailingAnchor()->constraintEqualToAnchorConstant($host->trailingAnchor(), -$right),
-                    default => $view->leadingAnchor()->constraintEqualToAnchorConstant($host->leadingAnchor(), $left),
-                };
-            }
-
-            if ($fillV) {
-                $c[] = $view->topAnchor()->constraintEqualToAnchorConstant($host->topAnchor(), $top);
-                $c[] = $view->bottomAnchor()->constraintEqualToAnchorConstant($host->bottomAnchor(), -$bottom);
-            } else {
-                $v = $style->align?->vertical ?? Align::START;
-                $c[] = match ($v) {
-                    Align::CENTER => $view->centerYAnchor()->constraintEqualToAnchor($host->centerYAnchor()),
-                    Align::END => $view->bottomAnchor()->constraintEqualToAnchorConstant($host->bottomAnchor(), -$bottom),
-                    default => $view->topAnchor()->constraintEqualToAnchorConstant($host->topAnchor(), $top),
-                };
-            }
-
-            NSLayoutConstraint::activateConstraints($c);
-            $this->overlayConstraints[$uuid] = $c;
-
-            return;
-        }
 
         if (!is_null($style->fill)) {
             $hPrio = ($style->fill === Fill::BOTH || $style->fill === Fill::HORIZONTAL) ? 1.0 : 250.0;
@@ -429,40 +776,8 @@ class AppkitToolkitAPI extends ToolkitAPI
             }
         }
 
-        $this->applyStretch($primitive, $view, $style);
-    }
-
-    /**
-     * Stretches a child that fills across its column or row. A stack view sizes a child along its axis
-     * by the child's hugging priority, but across it leaves the child at its own size, and a view with
-     * no size of its own, a canvas or a spacer, takes whatever its siblings leave it.
-     *
-     * So the child is asked to be longer than any window, at a priority of 200: above the hugging of 1
-     * that filling gives it, below the 250 a container that does not fill hugs its content with, so
-     * that container is not widened, and below the 500 a window holds its size with.
-     */
-    private function applyStretch(TKPrimitive $primitive, NSView $view, Style $style): void
-    {
-        $uuid = $primitive->uuid();
-
-        if (isset($this->stretchConstraints[$uuid])) {
-            $this->stretchConstraints[$uuid]->setActive(false);
-            unset($this->stretchConstraints[$uuid]);
-        }
-
-        $parent = $primitive->parent();
-        $stretch = null;
-
-        if (($parent instanceof TKColumn) && (($style->fill === Fill::BOTH) || ($style->fill === Fill::HORIZONTAL))) {
-            $stretch = $view->widthAnchor()->constraintEqualToConstant(100000.0);
-        } elseif (($parent instanceof TKRow) && (($style->fill === Fill::BOTH) || ($style->fill === Fill::VERTICAL))) {
-            $stretch = $view->heightAnchor()->constraintEqualToConstant(100000.0);
-        }
-
-        if ($stretch) {
-            $stretch->setPriority(200.0);
-            $stretch->setActive(true);
-            $this->stretchConstraints[$uuid] = $stretch;
+        if ($parent instanceof AppkitOverlay || $parent instanceof AppkitColumn || $parent instanceof AppkitRow || $parent instanceof AppkitScrollView) {
+            $parent->placeChild($primitive);
         }
     }
 
@@ -519,9 +834,8 @@ class AppkitToolkitAPI extends ToolkitAPI
         }
     }
 
-    private function installCursorMonitor(MixedFunctionWindow $window, NSWindow $nativeWindow): void
+    private function installCursorMonitor(string $name, NSWindow $nativeWindow): void
     {
-        $name = $window->name();
         if (isset($this->cursorMonitors[$name])) {
             return;
         }
@@ -530,34 +844,78 @@ class AppkitToolkitAPI extends ToolkitAPI
         $monitor = NSEvent::addLocalMonitorForEventsMatchingMaskHandler(
             NSEventMask::MOUSE_MOVED,
             function (NSEvent $event) use ($nativeWindow): NSEvent {
-                if ($this->cursorViews === []) {
-                    return $event;
-                }
                 $content = $nativeWindow->contentView();
-                if (is_null($content)) {
-                    return $event;
-                }
-                $hit = $content->hitTest($event->locationInWindow());
-                $wanted = Cursor::DEFAULT;
-                while ($hit instanceof NSView) {
-                    foreach ($this->cursorViews as $entry) {
-                        if ($entry['view'] === $hit) {
-                            $wanted = $entry['cursor'];
-                            break 2;
-                        }
-                    }
-                    $hit = $hit->superview();
-                }
-                if ($wanted === Cursor::POINTER) {
-                    NSCursor::pointingHandCursor()->set();
-                } else {
-                    NSCursor::arrowCursor()->set();
+
+                // The monitor sees the moves over every window of the application.
+                if (!is_null($content) && ($event->windowNumber() === $nativeWindow->windowNumber())) {
+                    $this->showCursor($this->cursorOver($content, $event->locationInWindow()));
                 }
 
                 return $event;
             },
         );
         $this->cursorMonitors[$name] = $monitor;
+    }
+
+    /**
+     * The cursor styles ask for at a point of a window: the nearest styled view's, from the one under the
+     * point up. DEFAULT where none is styled, and over a canvas with a cursor of its own.
+     *
+     * @param NSPoint $inWindow in the window's base coordinates
+     */
+    public function cursorOver(NSView $content, NSPoint $inWindow): Cursor
+    {
+        $hit = ($this->cursorViews === []) ? null : $content->hitTest($inWindow);
+
+        while ($hit instanceof NSView) {
+            $found = array_find($this->cursorViews, static fn (array $entry): bool => $entry['view'] === $hit);
+
+            if (!is_null($found)) {
+                return $found['cursor'];
+            }
+
+            $hit = $hit->superview();
+        }
+
+        return Cursor::DEFAULT;
+    }
+
+    /**
+     * Says that a canvas has a cursor of its own, which AppKit shows from its cursor rectangles, or with
+     * null that it no longer has. No style's cursor is shown over it meanwhile, its ancestors' among them.
+     */
+    public function leaveCursorTo(string $uuid, ?NSView $view): void
+    {
+        if (is_null($view)) {
+            unset($this->cursorViews[$uuid]);
+        } else {
+            $this->cursorViews[$uuid] = ['view' => $view, 'cursor' => Cursor::DEFAULT];
+        }
+    }
+
+    public function nativeCursor(Cursor $cursor): NSCursor
+    {
+        return match ($cursor) {
+            Cursor::DEFAULT => NSCursor::arrowCursor(),
+            Cursor::POINTER => NSCursor::pointingHandCursor(),
+            Cursor::TEXT => NSCursor::IBeamCursor(),
+            Cursor::RESIZE_HORIZONTAL => NSCursor::resizeLeftRightCursor(),
+            Cursor::RESIZE_VERTICAL => NSCursor::resizeUpDownCursor(),
+            Cursor::NOT_ALLOWED => NSCursor::operationNotAllowedCursor(),
+        };
+    }
+
+    /**
+     * Shows a style's cursor, and the arrow once as the pointer goes off the styled view. From then on the
+     * cursor is AppKit's: a text field's or a canvas's own rectangles set it as this move reaches them.
+     */
+    private function showCursor(Cursor $cursor): void
+    {
+        if (($cursor !== Cursor::DEFAULT) || ($this->cursorShown !== Cursor::DEFAULT)) {
+            $this->nativeCursor($cursor)->set();
+        }
+
+        $this->cursorShown = $cursor;
     }
 
     private function removeCursorMonitor(string $windowName): void

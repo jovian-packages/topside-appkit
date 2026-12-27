@@ -123,11 +123,12 @@ class LayerPixels
         }
 
         if (is_null($slot) && (count($this->ring) < $this->depth)) {
+            // The length of a row is IOSurface's to choose: it aligns the rows, and the window server shows
+            // nothing of a surface whose rows are not aligned.
             $surface = IOSurface::initWithProperties([
                 IOSurfacePropertyKeyWidth => $width,
                 IOSurfacePropertyKeyHeight => $height,
                 IOSurfacePropertyKeyBytesPerElement => 4,
-                IOSurfacePropertyKeyBytesPerRow => $width * 4,
                 IOSurfacePropertyKeyPixelFormat => unpack('N', 'BGRA')[1],
             ]);
             $context = $surface ? CGBitmapContext::create($surface->baseAddress(), $width, $height, 8, $surface->bytesPerRow(), $this->srgb, $layout) : null;

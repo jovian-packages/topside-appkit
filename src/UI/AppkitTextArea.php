@@ -33,9 +33,27 @@ class AppkitTextArea extends TKTextArea
     }
 
     protected function applyValue(string $value): void { $this->view->setString($value); }
-    protected function applyReadOnly(bool $readOnly): void { $this->view->setEditable(!$readOnly); }
+    protected function applyReadOnly(bool $readOnly): void { $this->applyEditable(!$readOnly); }
     protected function applyVisible(bool $visible): void { $this->view->setHidden(!$visible); }
-    protected function applyEnabled(bool $enabled): void { $this->view->setEditable($enabled && !$this->readOnly); }
+    protected function applyEnabled(bool $enabled): void { $this->applyEditable($enabled && !$this->readOnly); }
+
+    /**
+     * A text view registers itself for drops, or takes that back, as it becomes editable or stops being so.
+     * While its text area accepts files the types it took before are forgotten, so that a read-only one is not
+     * given them back.
+     */
+    private function applyEditable(bool $editable): void
+    {
+        if ($this->view->isEditable() === $editable) {
+            return;
+        }
+
+        $this->view->setEditable($editable);
+
+        if ($this->acceptsFiles()) {
+            $this->kit->api()->watchFileDrops($this, true);
+        }
+    }
 
     protected function destroyNative(): void
     {

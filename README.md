@@ -4,8 +4,8 @@ Build a native macOS interface with [Venusian Topside](https://github.com/Venusi
 
 ## Requirements
 
-- macOS and a graphical session for windows. CI covers Sequoia and Tahoe on PHP 8.4, 8.5 and 8.6, both NTS and ZTS.
-- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.0`.
+- macOS and a graphical session for windows. CI covers Sequoia on PHP 8.4, 8.5 and 8.6, both NTS and ZTS.
+- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.3`.
 - For audio and video widgets, [ext-avkit](https://github.com/php-io-extensions/avkit) `^0.12.0`. The widgets use AVKit directly. No other Jovian package is required.
 
 ## Install
@@ -14,7 +14,7 @@ For Homebrew PHP 8.4 NTS on Apple silicon, install the native extension and requ
 
 ```bash
 brew install php-io-extensions/tap/php8.4-appkit
-composer require jovian/topside-appkit:^0.12.0
+composer require jovian/topside-appkit:^0.12.1
 ```
 
 Match the [Homebrew formula](https://github.com/php-io-extensions/homebrew-tap) to the PHP running the application. For example, PHP 8.5 ZTS uses `php8.5-zts-appkit` and, for media, `php8.5-zts-avkit`. Run `php --ri appkit` with that interpreter to check the loaded version.
@@ -64,7 +64,17 @@ A stage falls back to the windowing default when its own setting is unset. Core 
 ## Behaviour
 
 - **Windows and canvases.** A staged window hosts a surface directly. A toolkit window can host one in a canvas. Both expose a `COCOA_LAYER` handle and lend no pixel memory. Use `new ShaderSurface()` for a layer-backed painter. AppKit refuses a named creation API such as `new ShaderSurface('metal')`.
-- **Input.** AppKit watches keyboard and pointer events in the application. On a stage, enable text entry for composed text. In a toolkit window the controls handle text entry themselves.
+- **Input.** AppKit watches keyboard and pointer events in the application. On a stage, enable text entry for composed text. In a toolkit window the controls handle text entry themselves, and a focusable canvas takes the keyboard as they do: by a click, by Tab, or from code. It posts keys, committed text (dead keys and input methods included) and the editing commands macOS makes of keys by the person's own key bindings. Text still being composed is not shown.
+- **Pointer on a canvas.** A canvas posts the presses, releases, moves and scrolls it listens for, with positions from its upper-left corner, and keeps a drag until the button is let go, outside the window too. What it does not listen for goes on to what is around it. Rectangles of a canvas can have a cursor or a tooltip, shown by AppKit.
+- **Scrolling.** A scroll bar on its own is an `NSScroller` in the legacy style: always on show, with room of its own in the layout. A click in its track pages or jumps, as the person has set it for macOS. A scroll view keeps the bars and the style AppKit gives it, and can be scrolled from code.
+- **Tabs.** A tab view with a list of titles is AppKit's own. One around `<Tab>` elements has a bar whose tabs can be closed, marked as changed and dragged into another order. Closing asks the view first. Tabs that do not fit get narrower, and then the bar scrolls sideways.
+- **Context menus.** A view can open a menu at a point of any of its widgets, from the same items as the menu bar, and a chosen item posts the same mail. Timers, painting and mail go on while it is open.
+- **Dialogs.** A view can present another view in a sheet on its window, sized by its content, and is answered once with what that view gives. Return presses the button with the role `default` and Escape the one with `cancel`, also from a text field. The sheet takes no dropped files.
+- **Appearance.** A window can be light, dark or as the system is, from `ui-toolkits.window.appearance` or with `setAppearance()` while it is open. The sheets, panels and alerts on it go with it. The application's other windows and the menu bar do not. A canvas and a color given in a style stay as they are.
+- **Radio groups.** A group's options are AppKit's radio buttons with exactly one selected, in a column or a row.
+- **Open panel.** A view can ask for files, folders or either, one or several, in a sheet on its window, and is answered with their paths.
+- **Clipboard.** A view can put text on the general pasteboard and read the text on it. Read it only when the person pastes: from macOS 15.4 the system can ask them before it lets an application read what another one copied.
+- **Dropped files.** Any widget told to accept files gets those dropped on it from the Finder or another application, as paths in the order the pasteboard has them, and hears the drag before the drop. The drop goes to the innermost widget that accepts, and the window's root column can take the rest. It is answered as a copy, so the files stay where they are. A text area or a web view keeps the drops it takes by itself until it accepts files too.
 - **Lifetime.** Close windows before taking the window bridge offline. Release painting targets before disconnecting Core Graphics. Topside's application kernels manage shutdown for you.
 
 ## Testing

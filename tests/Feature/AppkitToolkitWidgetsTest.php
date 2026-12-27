@@ -1,5 +1,10 @@
 <?php
 
+use Surface\Contracts\Toolkits\UI\Justify;
+use Surface\Contracts\Toolkits\UI\Alignment;
+use Surface\Contracts\Toolkits\UI\ButtonStyle;
+use Surface\Contracts\Toolkits\UI\IconPosition;
+use Surface\Contracts\Toolkits\UI\ImageScaling;
 use Psr\Log\AbstractLogger;
 use Voyager\Config\Repository;
 use Voyager\Core\RenderedInstance;
@@ -9,6 +14,8 @@ use Surface\Contracts\Toolkits\UI\Corners;
 use Surface\Contracts\Toolkits\UI\ListRow;
 use Surface\Contracts\Toolkits\UI\Fill;
 use Surface\Contracts\Toolkits\UI\Size;
+use Surface\Contracts\Toolkits\UI\Transition;
+use Surface\Contracts\Toolkits\UI\TKTransition;
 use Surface\Contracts\Toolkits\UI\Style;
 use Surface\Contracts\Toolkits\UI\TableColumn;
 use Surface\Contracts\Toolkits\UI\TreeNode;
@@ -223,6 +230,137 @@ it('builds every registered AppKit primitive, reads values back natively, raises
             expect($last->x + $last->width)->toBeLessThanOrEqual($width + 0.5);
         }
 
+        // The options a view gives a widget, read back from AppKit.
+        $go = $root->button('go', 'Go');
+        $go->setButtonStyle(ButtonStyle::BORDERLESS)->setIconPosition(IconPosition::TRAILING)->setSymbol('star');
+        $help = $root->button('help', '?');
+        $help->setButtonStyle(ButtonStyle::HELP);
+        expect($go->native()->isBordered())->toBeFalse()
+            ->and($go->native()->image())->not->toBeNull()
+            ->and($go->native()->imagePosition())->toBe(NSCellImagePosition::IMAGE_TRAILING)
+            ->and($btn->native()->isBordered())->toBeTrue()
+            ->and($btn->native()->imagePosition())->toBe(NSCellImagePosition::NO_IMAGE)
+            ->and($help->native()->bezelStyle())->toBe(NSBezelStyle::HELP_BUTTON)
+            ->and($help->native()->title())->toBe('');
+
+        // An image view fits, stretches or keeps a picture's size; FILL is a layer that crops it.
+        expect($img->native()->imageScaling())->toBe(NSImageScaling::PROPORTIONALLY_UP_OR_DOWN);
+        $img->setScaling(ImageScaling::STRETCH);
+        expect($img->native()->imageScaling())->toBe(NSImageScaling::AXES_INDEPENDENTLY);
+        $img->setScaling(ImageScaling::FILL);
+        expect($img->cover()?->contentsGravity())->toBe(kCAGravityResizeAspectFill)
+            ->and($img->cover()?->masksToBounds())->toBeTrue()
+            ->and($img->native()->image())->toBeNull();
+        $img->setScaling(ImageScaling::FIT);
+        expect($img->cover())->toBeNull();
+
+        // A text input without its frame, and one that hides what is typed: another field in the same place.
+        $input->setBorderless(true);
+        expect($input->native()->isBezeled())->toBeFalse()
+            ->and($input->native()->drawsBackground())->toBeFalse();
+        $input->setBorderless(false);
+        $shown = $input->native();
+        $input->setSecret(true);
+        expect($input->native())->toBeInstanceOf(NSSecureTextField::class)
+            ->and($input->native()->stringValue())->toBe($shown->stringValue())
+            ->and($input->native()->superview()?->isEqual($root->native()))->toBeTrue()
+            ->and($shown->superview())->toBeNull();
+        $input->setSecret(false);
+        expect($input->native())->not->toBeInstanceOf(NSSecureTextField::class);
+
+        // A search field is AppKit's own, in the same place, and a plain field again when let go of.
+        $plain = $input->native();
+        $input->setSearch(true);
+        expect($input->native())->toBeInstanceOf(NSSearchField::class)
+            ->and($input->native()->className())->toBe('NSSearchField')
+            ->and($input->native()->sendsWholeSearchString())->toBeTrue()
+            ->and($input->native()->stringValue())->toBe($plain->stringValue())
+            ->and($input->native()->superview()?->isEqual($root->native()))->toBeTrue()
+            ->and($plain->superview())->toBeNull();
+        $input->setSearch(false);
+        expect($input->native())->not->toBeInstanceOf(NSSearchField::class);
+
+        // Giving up the focus does not submit the field: its cell sends the action on Return alone.
+        expect($input->native()->cell()->sendsActionOnEndEditing())->toBeFalse();
+
+        // The field knows when it has the keyboard focus, and when it gave it up.
+        expect($input->focused())->toBeFalse();
+        $window->nativeWindow()->makeFirstResponder($input->native());
+        expect($input->focused())->toBeTrue();
+        $window->nativeWindow()->makeFirstResponder(null);
+        expect($input->focused())->toBeFalse();
+
+        // A label cut to one line, and let go of again.
+        $label->setTruncated(true);
+        expect($label->native()->lineBreakMode())->toBe(NSLineBreakMode::TRUNCATING_TAIL)
+            ->and($label->native()->maximumNumberOfLines())->toBe(1);
+        $label->setTruncated(false);
+        expect($label->native()->lineBreakMode())->toBe(NSLineBreakMode::CLIPPING);
+
+        // A scroll view's children are stacked in its document, with its spacing between them.
+        $scroll->label('s1', 'First');
+        $scroll->label('s2', 'Second');
+        $scroll->setSpacing(9);
+        $document = $scroll->native()->documentView();
+        expect($document)->toBeInstanceOf(NSStackView::class)
+            ->and($document->arrangedSubviews())->toHaveCount(2)
+            ->and($document->spacing())->toBe(9.0);
+
+        // What is seen counts down from its top, so content shorter than the view sits at the top.
+        $scroll->native()->layoutSubtreeIfNeeded();
+        expect($scroll->native()->contentView()->isFlipped())->toBeTrue()
+            ->and($document->frame()->y)->toBe(0.0)
+            ->and($scroll->native()->contentView()->bounds()->y)->toBe(0.0);
+
+        // A column places each child across it by the child's own align, a row gives its children one
+        // width when it is homogeneous, and an overlay keeps its first child lowest.
+        $start = $root->label('start', 'Start');
+        $start->setStyle(Style::empty()->withAlign(Alignment::parse('start')));
+        $middle = $root->label('middle', 'Middle');
+        $middle->setStyle(Style::empty()->withAlign(Alignment::parse('center')));
+        $finish = $root->label('finish', 'End');
+        $finish->setStyle(Style::empty()->withAlign(Alignment::parse('end')));
+        $wide = $root->label('wide', 'Wide');
+        $even = $root->row('even', 4);
+        $even->setHomogeneous(true);
+        $short = $even->label('short', 'A');
+        $long = $even->label('long', 'A much longer label');
+        $held = $root->column('held');
+        $held->setStyle(Style::empty()->withMinSize(Size::parse([0, 60])));
+        $held->setJustify(Justify::CENTER);
+        $pill = $held->label('pill', 'NEW');
+        // A holder 18 points high, as wide as the window, with room to spare: nothing presses on what is inside it.
+        $frame = $root->column('frame');
+        $frame->setStyle(Style::empty()->withFill(Fill::HORIZONTAL)->withMinSize(Size::parse([0, 18]))->withMaxSize(Size::parse([0, 18])));
+        $shaped = $frame->column('shaped');
+        $shaped->setStyle(Style::empty()->withFill(Fill::HORIZONTAL)->withAspectRatio(40.0));
+        $capped = $frame->column('capped');
+        $capped->setStyle(Style::empty()->withFill(Fill::HORIZONTAL)->withAspectRatio(40.0)->withMaxSize(Size::parse([0, 4])));
+        $under = $overlay->label('under', 'Under');
+        $over = $overlay->label('over', 'Over');
+        $under->moveTo(1);
+        $under->moveTo(0);
+        for ($turn = 0; $turn < 5; $turn++) {
+            $windowBridge->commit(0.02);
+        }
+        $across = $root->native()->bounds()->width;
+        $at = static fn ($primitive) => $primitive->native()->frame();
+        expect($at($start)->x)->toBeLessThan(20.0)
+            ->and(abs(($at($middle)->x + $at($middle)->width / 2) - $across / 2))->toBeLessThan(2.0)
+            ->and($across - ($at($finish)->x + $at($finish)->width))->toBeLessThan(20.0)
+            // A view with a shape takes its height from its width; its most height wins over the shape.
+            ->and($at($shaped)->width)->toBeGreaterThan($across - 40.0)
+            ->and(abs($at($shaped)->height - $at($shaped)->width / 40.0))->toBeLessThan(1.0)
+            ->and($at($capped)->height)->toBe(4.0)
+            ->and($at($wide)->width)->toBeGreaterThan($across - 40.0)
+            ->and(abs($at($short)->width - $at($long)->width))->toBeLessThan(1.0)
+            ->and(abs(($at($pill)->y + $at($pill)->height / 2) - $at($held)->height / 2))->toBeLessThan(2.0)
+            // A label's frame reaches two points past the text it aligns by.
+            ->and(abs($at($under)->x))->toBeLessThan(3.0);
+        $stacked = $overlay->native()->subviews();
+        expect($stacked[0]->isEqual($under->native()))->toBeTrue()
+            ->and($stacked[1]->isEqual($over->native()))->toBeTrue();
+
         // What a person does to a checkbox, a toggle button and a clickable row.
         $cb->native()->performClick(null);
         $tbtn->native()->performClick(null);
@@ -374,9 +512,34 @@ it('builds every registered AppKit primitive, reads values back natively, raises
             expect($video->isPlaying())->toBeFalse()
                 ->and($video->duration())->toBe(1.0)
                 ->and($audio->native()->isHidden())->toBeFalse()
-                ->and(AVPlayerView::fromPointer($audio->native()->pointer())->controlsStyle())->toBe(AVPlayerViewControlsStyle::INLINE)
+                ->and(AVPlayerView::fromPointer($audio->native()->subviews()[0]->pointer())->controlsStyle())->toBe(AVPlayerViewControlsStyle::INLINE)
+                ->and($audio->native()->frame()->height)->toBe(31.0)
                 ->and($audio->native()->frame()->width)->toBeGreaterThan(0.0)
                 ->and($audio->native()->frame()->height)->toBeGreaterThan(0.0);
+
+            // The recording's three leftmost control buttons, which go back, play and go on, are each
+            // what the mouse finds at their own center.
+            $content = $audio->native()->window()->contentView();
+            $controls = [];
+            $collect = static function (NSView $view) use (&$collect, &$controls): void {
+                if ($view instanceof NSButton && !$view->isHiddenOrHasHiddenAncestor()) {
+                    $inWindow = $view->convertRectToView($view->bounds(), null);
+                    $controls[] = [$inWindow->x, $view, new NSPoint(
+                        $inWindow->x + $inWindow->width / 2,
+                        $inWindow->y + $inWindow->height / 2,
+                    )];
+                }
+                foreach ($view->subviews() as $inside) {
+                    $collect($inside);
+                }
+            };
+            $collect($audio->native());
+            usort($controls, static fn(array $one, array $other): int => $one[0] <=> $other[0]);
+            $taken = [];
+            foreach (array_slice($controls, 0, 3) as [, $control, $center]) {
+                $taken[] = $content->hitTest($center)?->pointer() === $control->pointer();
+            }
+            expect($taken)->toBe([true, true, true]);
             $video->seek(0.5)->play();
             $until($video, VideoEnded::class);
             $until($audio, AudioEnded::class);
@@ -392,6 +555,45 @@ it('builds every registered AppKit primitive, reads values back natively, raises
                 ->and($video->isPlaying())->toBeFalse()
                 ->and($audio->isPlaying())->toBeFalse();
         }
+
+        // A view shown again fades in, one that slides grows, one that moves comes in from the right: each is caught partway, drawn
+        // between where it started and where it ends, and lands where it should.
+        $drawn = static fn ($primitive) => $primitive->native()->layer()?->presentationLayer();
+        $turn = static function (float $seconds) use ($windowBridge, $kit): void {
+            for ($until = microtime(true) + $seconds; microtime(true) < $until;) {
+                $windowBridge->commit(0.01);
+                $kit->settle();
+            }
+        };
+        $fading = $root->column('fading');
+        $fading->label('line', 'Fades');
+        $fading->setStyle(Style::empty()->withAppear(new Transition(TKTransition::FADE, 1.0)));
+        $sliding = $root->column('sliding');
+        $sliding->label('line', 'Slides');
+        $sliding->setStyle(Style::empty()->withAppear(new Transition(TKTransition::SLIDE_DOWN, 1.0)));
+        $moving = $root->column('moving');
+        $moving->label('line', 'Moves');
+        $moving->setStyle(Style::empty()->withAppear(new Transition(TKTransition::MOVE_RIGHT, 1.0)));
+        $fading->hideAtOnce();
+        $sliding->hideAtOnce();
+        $moving->hideAtOnce();
+        $turn(0.2);
+        $fading->setVisible(true);
+        $sliding->setVisible(true);
+        $moving->setVisible(true);
+        $turn(0.5);
+        expect($drawn($fading)?->opacity())->toBeGreaterThan(0.02)->toBeLessThan(0.98)
+            ->and($drawn($sliding)?->frame()->height)->toBeGreaterThan(0.5)->toBeLessThan($sliding->native()->fittingSize()->height - 0.5)
+            // One that moves in is drawn to the right of where it rests, and part transparent, on its way.
+            ->and($drawn($moving)?->frame()->x)->toBeGreaterThan($moving->native()->frame()->x + 1.0)
+            ->and($drawn($moving)?->opacity())->toBeGreaterThan(0.02)->toBeLessThan(0.98)
+            ->and($moving->native()->layer()?->animationKeys())->toBe(['topside.fade', 'topside.move']);
+        $turn(0.8);
+        expect($drawn($fading)?->opacity())->toBe(1.0)
+            ->and($fading->native()->alphaValue())->toBe(1.0)
+            ->and($sliding->native()->frame()->height)->toBe($sliding->native()->fittingSize()->height)
+            ->and($drawn($moving)?->frame()->x)->toBe($moving->native()->frame()->x)
+            ->and($moving->native()->layer()?->animationKeys())->toBeNull();
 
         $window->close();
         expect($window->status())->toBe(ProvisioningStatus::UNPROVISIONED);

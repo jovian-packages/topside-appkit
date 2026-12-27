@@ -34,6 +34,8 @@ use Surface\Contracts\Toolkits\UI\TKSeparator;
 use Surface\Contracts\Toolkits\UI\TKSplitView;
 use Surface\Contracts\Toolkits\UI\TKTextInput;
 use Surface\Contracts\Toolkits\UI\TKDatepicker;
+use Surface\Contracts\Toolkits\UI\TKScrollBar;
+use Surface\Contracts\Toolkits\UI\TKRadioGroup;
 use Surface\Contracts\Toolkits\UI\TKScrollView;
 use Surface\Contracts\Toolkits\UI\TKProgressBar;
 use Surface\Contracts\Toolkits\UI\TKToggleButton;
@@ -71,6 +73,8 @@ use Jovian\UIToolkits\Appkit\UI\AppkitSeparator;
 use Jovian\UIToolkits\Appkit\UI\AppkitSplitView;
 use Jovian\UIToolkits\Appkit\UI\AppkitTextInput;
 use Jovian\UIToolkits\Appkit\UI\AppkitDatepicker;
+use Jovian\UIToolkits\Appkit\UI\AppkitScrollBar;
+use Jovian\UIToolkits\Appkit\UI\AppkitRadioGroup;
 use Jovian\UIToolkits\Appkit\UI\AppkitScrollView;
 use Jovian\UIToolkits\Appkit\UI\AppkitProgressBar;
 use Jovian\UIToolkits\Appkit\UI\AppkitToggleButton;
@@ -106,6 +110,7 @@ class AppkitToolkitBridge extends ToolkitLibraryConnectionBridge
             ->registerPrimitive(TKToggle::class, AppkitToggle::class)
             ->registerPrimitive(TKToggleButton::class, AppkitToggleButton::class)
             ->registerPrimitive(TKSegmentedControl::class, AppkitSegmentedControl::class)
+            ->registerPrimitive(TKRadioGroup::class, AppkitRadioGroup::class)
             ->registerPrimitive(TKDropdown::class, AppkitDropdown::class)
             ->registerPrimitive(TKComboBox::class, AppkitComboBox::class)
             ->registerPrimitive(TKDatepicker::class, AppkitDatepicker::class)
@@ -116,6 +121,7 @@ class AppkitToolkitBridge extends ToolkitLibraryConnectionBridge
             ->registerPrimitive(TKLink::class, AppkitLink::class)
             ->registerPrimitive(TKImage::class, AppkitImage::class)
             ->registerPrimitive(TKScrollView::class, AppkitScrollView::class)
+            ->registerPrimitive(TKScrollBar::class, AppkitScrollBar::class)
             ->registerPrimitive(TKSplitView::class, AppkitSplitView::class)
             ->registerPrimitive(TKTabView::class, AppkitTabView::class)
             ->registerPrimitive(TKGrid::class, AppkitGrid::class)

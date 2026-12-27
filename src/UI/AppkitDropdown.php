@@ -3,9 +3,13 @@
 namespace Jovian\UIToolkits\Appkit\UI;
 
 use NSRect;
+use NSSize;
+use NSImage;
 use ObjCTarget;
 use NSPopUpButton;
+use NSCellImagePosition;
 use Surface\Toolkits\UI\TKDropdown;
+use Surface\Contracts\Toolkits\UI\OptionIcon;
 
 class AppkitDropdown extends TKDropdown
 {
@@ -35,6 +39,24 @@ class AppkitDropdown extends TKDropdown
         }
     }
 
+    /**
+     * Each option's icon is its menu item's image: the picture file when it has one, else AppKit's
+     * own symbol of that name. Asked for the icon alone, the closed button shows the selected
+     * item's image without its title; the open menu shows both.
+     *
+     * @param list<OptionIcon|null> $icons
+     */
+    protected function applyIcons(array $icons, bool $iconOnly): void
+    {
+        $menu = $this->view->menu();
+
+        foreach (array_keys($this->options) as $index) {
+            $menu?->itemAtIndex($index)?->setImage($this->image($icons[$index] ?? null));
+        }
+
+        $this->view->setImagePosition($iconOnly ? NSCellImagePosition::IMAGE_ONLY : NSCellImagePosition::IMAGE_LEADING);
+    }
+
     protected function applySelected(int $index): void
     {
         if ($index >= 0 && $index < count($this->options)) {
@@ -44,6 +66,20 @@ class AppkitDropdown extends TKDropdown
 
     protected function applyVisible(bool $visible): void { $this->view->setHidden(!$visible); }
     protected function applyEnabled(bool $enabled): void { $this->view->setEnabled($enabled); }
+
+    private function image(?OptionIcon $icon): ?NSImage
+    {
+        if (!is_null($icon?->file) && is_file($icon->file)) {
+            $image = NSImage::initWithContentsOfFile($icon->file);
+            $image?->setSize(new NSSize(16.0, 16.0));
+
+            return $image;
+        }
+
+        return is_null($icon?->symbol) || $icon->symbol === ''
+            ? null
+            : NSImage::imageWithSystemSymbolNameAccessibilityDescription($icon->symbol, null);
+    }
 
     protected function destroyNative(): void
     {

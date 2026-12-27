@@ -8,7 +8,9 @@ use ObjCDelegate;
 use NSApplicationTerminateReply;
 use NSApplicationActivationPolicy;
 use Surface\Contracts\Windowing\StateMachines\ProvisioningStatus;
+use Voyager\IOPools\EventLoop;
 use Voyager\Contracts\IOPools\LoopResource;
+use Voyager\Contracts\IOPools\IOPoolsException;
 use Surface\Contracts\Toolkits\ToolkitWindowFactory;
 use Surface\Windowing\WindowingLibraryConnectionBridge;
 
@@ -53,6 +55,7 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
             if($results)
             {
                 $this->answerTerminate();
+                $this->api->whileTracking(fn() => $this->turnLoop());
             }
             else
             {
@@ -75,6 +78,7 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
         }
         elseif($this->takenOffline())
         {
+            $this->api->stopTracking();
             $this->releaseQuitHandling();
             $this->releaseSleeper();
             $this->occupy(false);
@@ -115,6 +119,53 @@ class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements Too
     public function getEngine(): string
     {
         return 'appkit';
+    }
+
+    /**
+     * One whole turn of the application's event loop, made while AppKit tracks the mouse and holds the
+     * thread: what is due is fired and what waits is resumed, then the mail the turn gathered is handed
+     * off, as the loop's own turns do, so a view hears what a dragged slider reports while it is dragged.
+     * With no loop, or one that is stopping, nothing is turned.
+     *
+     * @return float|null the seconds until the loop next has something due; null for nothing due
+     */
+    private function turnLoop(): ?float
+    {
+        $loop = $this->app->has('event-loop') ? $this->app->make('event-loop') : null;
+
+        if(!$loop instanceof EventLoop)
+        {
+            return null;
+        }
+
+        // until() asks once before it turns and once before each turn: the third ask follows one turn.
+        $asked = 0;
+
+        try
+        {
+            $loop->until(function() use (&$asked): bool {
+                return ++$asked > 2;
+            });
+        }
+        catch(IOPoolsException)
+        {
+            // The loop is stopping or has no work left: the application is on its way out.
+            return null;
+        }
+
+        if($loop->mail_handler && ($mail = $loop->registry->mail()))
+        {
+            $loop->mail_handler->handOff($mail, $loop);
+        }
+
+        if($loop->registry->pending())
+        {
+            return 0.0;
+        }
+
+        $due = $loop->registry->soonestDue();
+
+        return is_null($due) ? null : max(0.0, ($due - hrtime(true)) / 1_000_000_000);
     }
 
     protected function factoryWindow(string $name): AppkitWindow
