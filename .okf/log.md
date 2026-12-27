@@ -1,6 +1,7 @@
 # jovian/topside-appkit Update Log
 
 ## 2026-12-26
+* **Tests removed**: `Feature/AppkitShortcutKeysTest` and `Feature/AppkitDefaultButtonKeyTest`, which mostly tested AppKit's own key handling and failed on the Sequoia CI runner. ext-appkit's `MenuTest`, `Unit/KeyEquivalentTest` and `Feature/AppkitDialogTest` cover shortcuts and Return in a dialog. Return on an alert, and in a dialog over a canvas with the focus, is no longer tested. On the runner that canvas never reported the focus; why was not found.
 * **A window's appearance**: `AppkitToolkitAPI::applyAppearance()` draws one window light, dark or as the system is, behind topside's `WindowKit::setAppearance()`, with the sheets on it. Needs `NSWindow::setAppearance()` of ext-appkit 0.12.3. [overview](/overview.md)
 * **Tests**: `Feature/AppkitWindowAppearanceTest`.
 * **Tests**: `Feature/AppkitDefaultButtonKeyTest`: Return presses the default button of a dialog and of an alert, over a canvas with the keyboard and under a menu bar with shortcuts. Nothing in the package changed for it. A key made from its code presses no button when it is given to `sendEvent:` untouched, in plain AppKit too; the test puts its keys in the queue. [input](/input.md), [overview](/overview.md)

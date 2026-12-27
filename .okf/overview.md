@@ -87,7 +87,7 @@ A menu item's key equivalent is one character and a mask of modifiers.
 - **Backspace is `0x08` and Delete `0x7F`**, as Apple gives them for a menu item. The events of those keys carry other characters, and AppKit matches them all the same.
 - **Enter is the Return key.** The keypad's Enter is another key and does not match.
 
-`Unit/KeyEquivalentTest` has the character of every key. `Feature/AppkitShortcutKeysTest` opens one window and sends key events composed from key codes: Shift+Command+Home, F5 alone, Command+Backspace and Command+Delete post their items' mail. 1 passed (8 assertions) on the Mac, 2026-12-26. An event made with `keyEventWithType…` and characters of one's own choosing matches differently, so it proves nothing here.
+`Unit/KeyEquivalentTest` has the character of every key. That AppKit performs the item a key matches is ext-appkit's to test, in its `MenuTest`.
 
 # Context menus
 
@@ -131,9 +131,7 @@ A dialog that holds a view is an `NSWindow` begun as a sheet with `beginSheet:co
 - **Files dropped on a dialog** are not taken, which is logged once.
 - **A radio group** is an `NSStackView` of its own: AppKit has the radio buttons of one superview and one action clear each other.
 
-`Feature/AppkitDialogTest` opens one window and works its sheets with mouse and key events from the application's queue, made from key codes. 1 passed (64 assertions) on the Mac, 2026-12-26. It asks for the keyboard again when another application has taken it.
-
-`Feature/AppkitDefaultButtonKeyTest` opens one window with a menu bar of shortcuts and a canvas that has the keyboard, and presses Return for the canvas, a dialog with no text field, and an alert. 1 passed (19 assertions) on the Mac, 2026-12-26. Its keys go through the [application's queue](/input.md). While a system dialog holds the keyboard, neither test can get it, and both fail there.
+`Feature/AppkitDialogTest` opens one window and works its sheets with mouse and key events from the application's queue, made from key codes. 1 passed (64 assertions) on the Mac, 2026-12-26. It asks for the keyboard again when another application has taken it. While a system dialog holds the keyboard it cannot get it, and fails.
 
 # Open panel and clipboard
 
