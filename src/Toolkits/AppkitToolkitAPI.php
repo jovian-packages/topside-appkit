@@ -48,11 +48,13 @@ use Jovian\UIToolkits\Appkit\UI\AppkitOverlay;
 use Jovian\UIToolkits\Appkit\UI\AppkitScrollView;
 use Jovian\UIToolkits\Appkit\UI\AppkitColumn;
 use Jovian\UIToolkits\Appkit\UI\AppkitRow;
+use ObjCObserver;
 use ObjCTarget;
 use CACornerMask;
 use Surface\NutsAndBolts\Color;
 use Surface\Toolkits\ToolkitAPI;
 use Surface\Toolkits\ToolkitLibraryConnectionBridge;
+use Jovian\UIToolkits\Appkit\Concerns\GivesBackTheKeyboard;
 use Surface\Contracts\Toolkits\Dialogs\Alert;
 use Surface\Contracts\Toolkits\Dialogs\AlertStyle;
 use Surface\Contracts\Toolkits\Dialogs\OpenKind;
@@ -76,6 +78,8 @@ use Surface\Contracts\Windowing\MixedFunctionWindow;
 
 class AppkitToolkitAPI extends ToolkitAPI
 {
+    use GivesBackTheKeyboard;
+
     /** @var array<string, list<NSLayoutConstraint>> */
     protected array $sizeConstraints = [];
 
@@ -100,9 +104,14 @@ class AppkitToolkitAPI extends ToolkitAPI
     /** @var array<string, CALayer> the layer a view's fade or move runs on, by the view's uuid */
     protected array $transitionLayers = [];
 
+    /** @var array<string, array{0: ObjCObserver, 1: NSWindow}> what observes each window's appearance, by the window's name */
+    protected array $appearanceWatches = [];
+
     protected ?AppkitContextMenu $contextMenu = null;
 
     protected ?AppkitClipboard $clipboard = null;
+
+    protected ?AppkitTrash $trash = null;
 
     /** @var array<string, AppkitDialog> each dialog there is, by the uuid of the column that is its content */
     protected array $dialogs = [];
@@ -152,6 +161,64 @@ class AppkitToolkitAPI extends ToolkitAPI
             Appearance::DARK => NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua),
             Appearance::SYSTEM => null,
         });
+
+        return true;
+    }
+
+    /**
+     * AppKit has a name for each variant, increased contrast and vibrancy among them, and every dark one
+     * says so in it.
+     */
+    public function shownAppearance(MixedFunctionWindow $window): ?Appearance
+    {
+        $name = $window->nativeWindow()?->effectiveAppearance()->name();
+
+        return match (true) {
+            is_null($name) => null,
+            str_contains($name, 'Dark') => Appearance::DARK,
+            default => Appearance::LIGHT,
+        };
+    }
+
+    /**
+     * Observes the window's effectiveAppearance, which AppKit changes with the window's own appearance, with
+     * the application's and with the system's. The last comes from the run loop with no event, so the wait
+     * for the next event is ended.
+     */
+    public function watchAppearance(MixedFunctionWindow $window, ?Closure $changed): void
+    {
+        [$observer, $observed] = $this->appearanceWatches[$window->name()] ?? [null, null];
+        $observer?->stop($observed, 'effectiveAppearance', 0);
+        unset($this->appearanceWatches[$window->name()]);
+
+        $nativeWindow = $window->nativeWindow();
+
+        if (!is_null($changed) && $nativeWindow instanceof NSWindow) {
+            $observer = new ObjCObserver(static function () use ($window, $changed): void {
+                $changed();
+
+                if ($window instanceof AppkitWindow) {
+                    $window->endWait();
+                }
+            });
+            $observer->observe($nativeWindow, 'effectiveAppearance', ObjCObserver::OPTION_NEW, 0);
+            $this->appearanceWatches[$window->name()] = [$observer, $nativeWindow];
+        }
+    }
+
+    public function bringForward(MixedFunctionWindow $window): bool
+    {
+        $nativeWindow = $window->nativeWindow();
+
+        if (!$nativeWindow instanceof NSWindow) {
+            return false;
+        }
+
+        if ($nativeWindow->isMiniaturized()) {
+            $nativeWindow->deminiaturize(null);
+        }
+
+        $nativeWindow->makeKeyAndOrderFront(null);
 
         return true;
     }
@@ -279,7 +346,9 @@ class AppkitToolkitAPI extends ToolkitAPI
                 FontWeight::BOLD => NSFont::WEIGHT_BOLD,
             };
             $font = NSFont::systemFontOfSizeWeight($style->font->size, $weight);
-            if (method_exists($view, 'setFont')) {
+            if ($primitive instanceof AppkitButton) {
+                $primitive->fontStyled($font);
+            } elseif (method_exists($view, 'setFont')) {
                 $view->setFont($font);
             }
         }
@@ -288,6 +357,8 @@ class AppkitToolkitAPI extends ToolkitAPI
             $nsColor = $this->nsColor($style->color);
             if ($view instanceof NSTextField) {
                 $view->setTextColor($nsColor);
+            } elseif ($primitive instanceof AppkitButton) {
+                $primitive->colorStyled($nsColor);
             } elseif ($view instanceof NSButton) {
                 // A button tints its title and a template image with one color.
                 $view->setContentTintColor($nsColor);
@@ -542,6 +613,11 @@ class AppkitToolkitAPI extends ToolkitAPI
         return $this->clipboard ??= new AppkitClipboard($this->pasteboard ?? NSPasteboard::generalPasteboard());
     }
 
+    public function trash(): AppkitTrash
+    {
+        return $this->trash ??= new AppkitTrash();
+    }
+
     public function showSaveDialog(MixedFunctionWindow $window, SaveRequest $request, Closure $answered): void
     {
         $nativeWindow = $this->sheetHost($window);
@@ -565,7 +641,9 @@ class AppkitToolkitAPI extends ToolkitAPI
             }
         }
 
-        $panel->beginSheetModalForWindowCompletionHandler($nativeWindow, static function (int $result) use ($panel, $answered): void {
+        $panel->beginSheetModalForWindowCompletionHandler($nativeWindow, function (int $result) use ($panel, $nativeWindow, $answered): void {
+            $this->endSheetOver($nativeWindow, $panel, static fn () => $panel->orderOut(null));
+
             if ($result === NSModalResponseOK) {
                 $answered($panel->URL()?->path());
             } else {
@@ -621,7 +699,8 @@ class AppkitToolkitAPI extends ToolkitAPI
             $panel->setAllowedContentTypes($types);
         }
 
-        $panel->beginSheetModalForWindowCompletionHandler($nativeWindow, static function (int $result) use ($panel, $answered): void {
+        $panel->beginSheetModalForWindowCompletionHandler($nativeWindow, function (int $result) use ($panel, $nativeWindow, $answered): void {
+            $this->endSheetOver($nativeWindow, $panel, static fn () => $panel->orderOut(null));
             $answered($result === NSModalResponseOK
                 ? array_map(static fn (NSURL $url): string => (string) $url->path(), $panel->URLs())
                 : null);
@@ -650,7 +729,11 @@ class AppkitToolkitAPI extends ToolkitAPI
             $nsAlert->addButtonWithTitle($label);
         }
 
-        $nsAlert->beginSheetModalForWindowCompletionHandler($nativeWindow, static function (int $code) use ($answered): void {
+        // The alert's sheet is still up as the handler is called, so it is ordered out here, and the keyboard
+        // is back before anyone is answered.
+        $nsAlert->beginSheetModalForWindowCompletionHandler($nativeWindow, function (int $code) use ($nsAlert, $nativeWindow, $answered): void {
+            $sheet = $nsAlert->window();
+            $this->endSheetOver($nativeWindow, $sheet, static fn () => $sheet->orderOut(null));
             $answered(max(0, $code - NSAlertFirstButtonReturn));
         });
     }

@@ -13,6 +13,7 @@ use Surface\Contracts\Toolkits\UI\CollectionItem;
 use Surface\Contracts\Toolkits\UI\Corners;
 use Surface\Contracts\Toolkits\UI\ListRow;
 use Surface\Contracts\Toolkits\UI\Fill;
+use Surface\Contracts\Toolkits\UI\FontSpec;
 use Surface\Contracts\Toolkits\UI\Size;
 use Surface\Contracts\Toolkits\UI\Transition;
 use Surface\Contracts\Toolkits\UI\TKTransition;
@@ -242,6 +243,26 @@ it('builds every registered AppKit primitive, reads values back natively, raises
             ->and($btn->native()->imagePosition())->toBe(NSCellImagePosition::NO_IMAGE)
             ->and($help->native()->bezelStyle())->toBe(NSBezelStyle::HELP_BUTTON)
             ->and($help->native()->title())->toBe('');
+
+        // An icon over the label is drawn at a font larger than the label's, and alone takes the button's color.
+        $mark = $root->button('mark', 'Mark');
+        $mark->setButtonStyle(ButtonStyle::BORDERLESS)->setIconPosition(IconPosition::ABOVE)->setSymbol('star');
+        $over = $mark->native()->fittingSize();
+        $mark->setIconPosition(IconPosition::LEADING);
+        expect($mark->native()->imagePosition())->toBe(NSCellImagePosition::IMAGE_LEADING)
+            ->and($mark->native()->fittingSize()->height)->toBeLessThan($over->height);
+        $mark->setIconPosition(IconPosition::ABOVE);
+        $mark->setStyle(Style::empty()->withFont(FontSpec::parse('10'))->withColor(Color::hex('#C00000')));
+        expect($mark->native()->imagePosition())->toBe(NSCellImagePosition::IMAGE_ABOVE)
+            ->and($mark->native()->attributedTitle()->string())->toBe('Mark')
+            ->and($mark->native()->fittingSize()->height)->toBeLessThan($over->height)
+            ->and($mark->native()->font()->pointSize())->toBeGreaterThan(10.0)
+            ->and($mark->native()->contentTintColor())->not->toBeNull();
+        $mark->setLabel('Marked')->setEnabled(false);
+        expect($mark->native()->attributedTitle()->string())->toBe('Marked')
+            ->and($mark->native()->isEnabled())->toBeFalse();
+        $mark->setLabel('');
+        expect($mark->native()->imagePosition())->toBe(NSCellImagePosition::IMAGE_ONLY);
 
         // An image view fits, stretches or keeps a picture's size; FILL is a layer that crops it.
         expect($img->native()->imageScaling())->toBe(NSImageScaling::PROPORTIONALLY_UP_OR_DOWN);

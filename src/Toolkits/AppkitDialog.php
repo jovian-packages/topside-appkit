@@ -7,13 +7,13 @@ use NSSize;
 use NSView;
 use Closure;
 use NSWindow;
-use NSApplication;
 use NSWindowStyleMask;
 use NSBackingStoreType;
 use NSLayoutConstraint;
 use Surface\Contracts\Toolkits\UI\TKColumn;
 use Surface\Contracts\Toolkits\UI\TKPrimitive;
 use Surface\Contracts\Toolkits\Dialogs\NativeDialog;
+use Jovian\UIToolkits\Appkit\Concerns\GivesBackTheKeyboard;
 
 /**
  * A column that holds a view, as a sheet on a window. AppKit hands the thread back once the sheet has slid
@@ -21,6 +21,8 @@ use Surface\Contracts\Toolkits\Dialogs\NativeDialog;
  */
 final class AppkitDialog implements NativeDialog
 {
+    use GivesBackTheKeyboard;
+
     private readonly NSWindow $sheet;
 
     private readonly NSView $view;
@@ -98,20 +100,11 @@ final class AppkitDialog implements NativeDialog
         }
     }
 
-    /**
-     * AppKit leaves the application with no key window as a sheet that was key goes, so the keyboard is given
-     * back to the window under it.
-     */
     public function close(): void
     {
         if ($this->begun) {
-            $key = $this->sheet->isKeyWindow() || !is_null($this->sheet->attachedSheet());
-            $this->over->endSheet($this->sheet);
+            $this->endSheetOver($this->over, $this->sheet, fn () => $this->over->endSheet($this->sheet));
             $this->begun = false;
-
-            if ($key && NSApplication::sharedApplication()->isActive()) {
-                $this->over->makeKeyWindow();
-            }
         }
 
         $this->sheet->setContentView(null);

@@ -6,6 +6,8 @@ use Voyager\Core\RenderedInstance;
 use Surface\Contracts\Toolkits\Dialogs\OpenKind;
 use Surface\Contracts\Toolkits\Dialogs\OpenRequest;
 use Surface\Contracts\Toolkits\Mail\Windows\OpenAnswered;
+use Surface\Contracts\Toolkits\Mail\Windows\SaveAnswered;
+use Surface\Contracts\Toolkits\Dialogs\SaveRequest;
 use Surface\Contracts\Windowing\WindowOptions;
 use Jovian\UIToolkits\Appkit\Toolkits\AppkitToolkitAPI;
 use Jovian\UIToolkits\Appkit\Toolkits\AppkitToolkitBridge;
@@ -77,10 +79,15 @@ it('asks an open panel for files, folders or either, and keeps text on a pastebo
                 count($panel->allowedContentTypes()),
             ];
 
+            $until($panel->isKeyWindow(...));
+            expect($panel->isKeyWindow())->toBeTrue('the panel did not become key');
+
             $native->endSheetReturnCode($panel, $button);
             $until(static function () use (&$answer, $native): bool {
                 return !is_null($answer) && is_null($native->attachedSheet());
             });
+            $until($native->isKeyWindow(...));
+            expect($native->isKeyWindow())->toBeTrue('the window did not get the keyboard back from the panel');
 
             return [$told, $answer];
         };
@@ -98,6 +105,22 @@ it('asks an open panel for files, folders or either, and keeps text on a pastebo
         [$told, $answer] = $ask(new OpenRequest('Either', $folder, ['json'], OpenKind::EITHER), NSModalResponseCancel);
         expect($told)->toBe([true, true, false, 1])
             ->and($answer->paths)->toBe([]);
+
+        // A save panel gives the keyboard back the same way.
+        $saved = null;
+        $kit->saveFile(new SaveRequest('list.json', 'Save', $folder), function (SaveAnswered $given) use (&$saved): void {
+            $saved = $given;
+        });
+        $until(static fn (): bool => $native->attachedSheet() instanceof NSSavePanel);
+        $panel = $native->attachedSheet();
+        expect($panel)->toBeInstanceOf(NSSavePanel::class);
+        $until($panel->isKeyWindow(...));
+        $native->endSheetReturnCode($panel, NSModalResponseCancel);
+        $until(static function () use (&$saved, $native): bool {
+            return !is_null($saved) && is_null($native->attachedSheet()) && $native->isKeyWindow();
+        });
+        expect($saved)->toEqual(new SaveAnswered('main', null))
+            ->and($native->isKeyWindow())->toBeTrue('the window did not get the keyboard back from the save panel');
 
         // The clipboard: nothing on it, then text as it was written, then text that is empty.
         $clipboard = $kit->clipboard();

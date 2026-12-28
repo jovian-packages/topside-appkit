@@ -171,13 +171,21 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
     }
 
     /**
+     * Ends the wait for the next event, for something heard from the run loop that is not one.
+     */
+    public function endWait(): void
+    {
+        $this->api()->endWait();
+    }
+
+    /**
      * What hands files dragged over the window to the primitives in it; null while it holds no widgets.
      */
     public function fileDrops(): ?FileDrops
     {
         if(is_null($this->fileDrops) && ($window = $this->nativeWindow()))
         {
-            $this->fileDrops = new FileDrops($window, fn() => $this->api()->endWait());
+            $this->fileDrops = new FileDrops($window, $this->endWait(...));
         }
 
         return $this->fileDrops;

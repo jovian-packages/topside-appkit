@@ -1,6 +1,28 @@
 # jovian/topside-appkit Update Log
 
+## 2026-12-28
+
+* **Requires `ext-appkit` ^0.12.4**: the trash and the scroll bars hidden while unused call what that release adds.
+
+## 2026-12-28
+* **A canvas hands a surface its view**: `AppkitCanvas::back()` gives a `COCOA_VIEW` handle, the canvas's own view, where it gave the view's layer (`COCOA_LAYER`). A painter takes the view's layer from it, or places a view of its own in it: AppKit keeps a view's layer only in that view, so a library that draws with a view of its own could not be joined to the layer. A stage still gives its layer.
+* **The keyboard by a click, whatever is in the canvas**: AppKit gives the keyboard to the view a press lands on, which can be a view a painter placed in the canvas. A focusable canvas now hears the left button go down and takes the keyboard itself.
+* **Tests**: `Feature/AppkitCanvasTest` reads the handle; `Feature/AppkitCanvasKeysTest` clicks a canvas with a view placed over it. Still one window each.
+
+## 2026-12-27
+* **Scroll bars**: a scroll view shows a bar only while there is something to scroll to along it (`setAutohidesScrollers`). It needs ext-appkit with `NSScrollView::setAutohidesScrollers()`, which is in 0.12.4. Checked in `Feature/AppkitScrollingTest`, still one window.
+* **The trash**: `Toolkits\AppkitTrash` moves a file, a link or a folder to the user's Trash through `NSFileManager`, behind topside's `WindowKit::trash()`, and answers with the file manager's reason when it could not. [overview](/overview.md)
+* **Tests**: `Unit/AppkitTrashTest`, which takes what it moved out of the Trash again.
+* **What a window is drawn as**: `AppkitToolkitAPI::shownAppearance()` and `watchAppearance()`, behind topside's `WindowKit::shownAppearance()` and `WindowAppearanceChanged`. The window's `effectiveAppearance` is observed, so a change of the system's appearance is heard while the application runs and waits. `AppkitWindow::endWait()`. [overview](/overview.md)
+* **A window brought forward**: `AppkitToolkitAPI::bringForward()`, behind topside's `WindowKit::bringForward()`. [overview](/overview.md)
+* **Tests**: `Feature/AppkitWindowAppearanceTest`, still one window.
+
 ## 2026-12-26
+* **Requires** `venusian-surface/*` `^0.12.2`: the Topside version that holds the contracts this package implements since 0.12.1.
+* **Fix**: after an alert, an open panel or a save panel no window was key, so keys did nothing and the first click only woke the window. Their sheets are now ordered out as they are answered and the window under them is made key, by `Concerns\GivesBackTheKeyboard`, which `AppkitDialog` uses too. [overview](/overview.md)
+* **Tests**: `Feature/AppkitDialogTest` answers an alert with Return, then types into the window's field; `Feature/AppkitFolderChooserAndClipboardTest` reads the key window after each panel.
+* **An icon over a button's label**: `AppkitButton` takes topside's `IconPosition::ABOVE`. The button's font is the icon's, 1.7 times the label's, and the label is an attributed title at the bottom edge, so those of a row are in one line. A styled color is the icon's alone. The style's font and color reach a button through `fontStyled()` and `colorStyled()`. [overview](/overview.md)
+* **Tests**: `Feature/AppkitToolkitWidgetsTest` reads such a button back.
 * **Tests removed**: `Feature/AppkitShortcutKeysTest` and `Feature/AppkitDefaultButtonKeyTest`, which mostly tested AppKit's own key handling and failed on the Sequoia CI runner. ext-appkit's `MenuTest`, `Unit/KeyEquivalentTest` and `Feature/AppkitDialogTest` cover shortcuts and Return in a dialog. Return on an alert, and in a dialog over a canvas with the focus, is no longer tested. On the runner that canvas never reported the focus; why was not found.
 * **A window's appearance**: `AppkitToolkitAPI::applyAppearance()` draws one window light, dark or as the system is, behind topside's `WindowKit::setAppearance()`, with the sheets on it. Needs `NSWindow::setAppearance()` of ext-appkit 0.12.3. [overview](/overview.md)
 * **Tests**: `Feature/AppkitWindowAppearanceTest`.

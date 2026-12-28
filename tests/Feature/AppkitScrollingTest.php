@@ -98,6 +98,10 @@ it('drags, pages and disables a scroll bar, and scrolls a scroll view from code 
         $scroller = $bar->native();
         $thickness = NSScroller::scrollerWidthForControlSizeScrollerStyle(NSControlSize::REGULAR, NSScrollerStyle::LEGACY);
 
+        // A scroll view shows a bar only while there is something to scroll to along it.
+        expect($left->native()->autohidesScrollers())->toBeTrue()
+            ->and($right->native()->autohidesScrollers())->toBeTrue();
+
         expect($scroller->scrollerStyle())->toBe(NSScrollerStyle::LEGACY)
             ->and($scroller->bounds()->width)->toBe($thickness)
             ->and($scroller->bounds()->height)->toBeGreaterThan(100.0)

@@ -18,6 +18,7 @@ use NSEventModifierFlags;
 use NSTrackingAreaOptions;
 use Surface\Drawing\PixelSurface;
 use Surface\Contracts\Input\Key;
+use Surface\Contracts\Input\PointerButton;
 use Surface\Contracts\Toolkits\UI\Cursor;
 use Surface\Contracts\Toolkits\UI\CanvasEvent;
 use Surface\Contracts\Toolkits\UI\CanvasCursor;
@@ -43,7 +44,7 @@ use Surface\Contracts\Drawing\NativeHandleKind;
 /**
  * A layer-backed view hosting a drawing surface. AppKit composites the layer with the rest of the
  * window, so the canvas is clipped by a scroll view and drawn over by what is above it, whatever draws
- * on it.
+ * on it. A surface is handed the view itself.
  *
  * Pixels a pixel surface is handed are shown as the layer's contents, through LayerPixels, as a
  * staged window shows them.
@@ -77,6 +78,9 @@ class AppkitCanvas extends TKCanvas implements OutputsPixels
 
     /** Sees the keys let go while Command is held, which AppKit does not send to the view. */
     private ?NSObject $releases = null;
+
+    /** Whether the view hands on presses because the canvas listens for the pointer, and not only to take the keyboard. */
+    private bool $presses = false;
 
     /** Has AppKit report moves over the view, and the pointer coming over it and going off, while one is listened for. */
     private ?NSTrackingArea $tracking = null;
@@ -157,13 +161,13 @@ class AppkitCanvas extends TKCanvas implements OutputsPixels
     }
 
     /**
-     * AppKit lends no pixel memory, so every surface is given the view's layer.
+     * AppKit lends no pixel memory, so every surface is given the view, once it has its layer. Whoever
+     * draws takes the view's layer from it, or places a view of its own in it: a layer that belongs to
+     * another view does not stay in this one's.
      */
     protected function back(DrawingSurface $surface): ?SurfaceBacking
     {
-        $layer = $this->view->layer();
-
-        return $layer ? new SurfaceBacking(new NativeHandle(NativeHandleKind::COCOA_LAYER, $layer->pointer())) : null;
+        return $this->view->layer() ? new SurfaceBacking(new NativeHandle(NativeHandleKind::COCOA_VIEW, $this->view->pointer())) : null;
     }
 
     protected function applyVisible(bool $visible): void
@@ -188,6 +192,26 @@ class AppkitCanvas extends TKCanvas implements OutputsPixels
             $this->responder->observe($this->watched, 'firstResponder', ObjCObserver::OPTION_NEW, 0);
         } else {
             $this->view->off('acceptsFirstResponder');
+        }
+
+        $this->hearPresses($focusable);
+    }
+
+    /**
+     * AppKit gives the keyboard to the view a press lands on. That can be a view a painter placed in this
+     * one, which takes no keyboard: the press then comes up to this view, which takes the keyboard itself.
+     * So a canvas that can have the focus hears the left button go down, whether or not it listens for it.
+     */
+    private function hearPresses(bool $focusable): void
+    {
+        if ($this->presses) {
+            return;
+        }
+
+        if ($focusable) {
+            $this->view->on('mouseDown:', fn (NSEvent $event): bool => $this->mouseDown($event));
+        } else {
+            $this->view->off('mouseDown:');
         }
     }
 
@@ -277,8 +301,10 @@ class AppkitCanvas extends TKCanvas implements OutputsPixels
     {
         $this->forgetPointer();
         $wants = static fn (CanvasEvent ...$any): bool => array_any($any, static fn (CanvasEvent $event): bool => in_array($event, $events, true));
+        $this->presses = $wants(CanvasEvent::PRESS, CanvasEvent::RELEASE, CanvasEvent::MOVE);
+        $this->hearPresses($this->focusable());
 
-        if ($wants(CanvasEvent::PRESS, CanvasEvent::RELEASE, CanvasEvent::MOVE)) {
+        if ($this->presses) {
             foreach (['mouse', 'rightMouse', 'otherMouse'] as $mouse) {
                 $this->view->on("{$mouse}Down:", fn (NSEvent $event): bool => $this->mouseDown($event));
                 $this->view->on("{$mouse}Dragged:", fn (NSEvent $event): bool => $this->pointerMoved(...$this->position($event), modifiers: $this->modifiers($event)));
@@ -328,7 +354,11 @@ class AppkitCanvas extends TKCanvas implements OutputsPixels
         $button = $this->pointerButton($event);
         [$x, $y] = $this->position($event);
 
-        return $button && $this->pointerPressed($button, $x, $y, $event->clickCount(), $this->modifiers($event));
+        if (($button === PointerButton::LEFT) && $this->takesFocus() && !$this->hasFocus()) {
+            $this->view->window()?->makeFirstResponder($this->view);
+        }
+
+        return $this->presses && $button && $this->pointerPressed($button, $x, $y, $event->clickCount(), $this->modifiers($event));
     }
 
     private function mouseUp(NSEvent $event): bool

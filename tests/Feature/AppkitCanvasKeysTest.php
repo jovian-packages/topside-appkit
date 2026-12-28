@@ -128,6 +128,21 @@ it('gives a canvas the focus by a click, by Tab and from code, and hands on its 
         canvasClick($native, $plain->native());
 
         expect($drain())->toBe([]);
+
+        // A view placed in a canvas, as a painter places its own, is what the press lands on: the canvas gets the keyboard all the same.
+        $inside = NSView::initWithFrame($one->native()->bounds());
+        $one->native()->addSubview($inside);
+        canvasClick($native, $one->native());
+
+        $middle = $inside->convertRectToView($inside->bounds(), null);
+
+        expect($native->contentView()->hitTest(new NSPoint($middle->x + $middle->width / 2, $middle->y + $middle->height / 2))->isEqual($inside))->toBeTrue()
+            ->and($drain())->toEqual([new CanvasBlurred(...$of($two)), new CanvasFocused(...$of($one))]);
+
+        $inside->removeFromSuperview();
+        canvasClick($native, $two->native());
+
+        expect($drain())->toEqual([new CanvasBlurred(...$of($one)), new CanvasFocused(...$of($two))]);
         $turn();
 
         // Tab moves it on, from a canvas that wants only keys as well, and Shift-Tab moves it back.

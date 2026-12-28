@@ -5,7 +5,7 @@ Build a native macOS interface with [Venusian Topside](https://github.com/Venusi
 ## Requirements
 
 - macOS and a graphical session for windows. CI covers Sequoia on PHP 8.4, 8.5 and 8.6, both NTS and ZTS.
-- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.3`.
+- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.4`.
 - For audio and video widgets, [ext-avkit](https://github.com/php-io-extensions/avkit) `^0.12.0`. The widgets use AVKit directly. No other Jovian package is required.
 
 ## Install
@@ -63,7 +63,7 @@ A stage falls back to the windowing default when its own setting is unset. Core 
 
 ## Behaviour
 
-- **Windows and canvases.** A staged window hosts a surface directly. A toolkit window can host one in a canvas. Both expose a `COCOA_LAYER` handle and lend no pixel memory. Use `new ShaderSurface()` for a layer-backed painter. AppKit refuses a named creation API such as `new ShaderSurface('metal')`.
+- **Windows and canvases.** A staged window hosts a surface directly. A toolkit window can host one in a canvas. Neither lends pixel memory. A stage exposes a `COCOA_LAYER` handle. A canvas exposes a `COCOA_VIEW` handle, its own view: a painter takes the view's layer from it, or places a view of its own in it. Use `new ShaderSurface()` for a painter that shows its own frames. AppKit refuses a named creation API such as `new ShaderSurface('metal')`.
 - **Input.** AppKit watches keyboard and pointer events in the application. On a stage, enable text entry for composed text. In a toolkit window the controls handle text entry themselves, and a focusable canvas takes the keyboard as they do: by a click, by Tab, or from code. It posts keys, committed text (dead keys and input methods included) and the editing commands macOS makes of keys by the person's own key bindings. Text still being composed is not shown.
 - **Pointer on a canvas.** A canvas posts the presses, releases, moves and scrolls it listens for, with positions from its upper-left corner, and keeps a drag until the button is let go, outside the window too. What it does not listen for goes on to what is around it. Rectangles of a canvas can have a cursor or a tooltip, shown by AppKit.
 - **Scrolling.** A scroll bar on its own is an `NSScroller` in the legacy style: always on show, with room of its own in the layout. A click in its track pages or jumps, as the person has set it for macOS. A scroll view keeps the bars and the style AppKit gives it, and can be scrolled from code.
@@ -71,6 +71,7 @@ A stage falls back to the windowing default when its own setting is unset. Core 
 - **Context menus.** A view can open a menu at a point of any of its widgets, from the same items as the menu bar, and a chosen item posts the same mail. Timers, painting and mail go on while it is open.
 - **Dialogs.** A view can present another view in a sheet on its window, sized by its content, and is answered once with what that view gives. Return presses the button with the role `default` and Escape the one with `cancel`, also from a text field. The sheet takes no dropped files.
 - **Appearance.** A window can be light, dark or as the system is, from `ui-toolkits.window.appearance` or with `setAppearance()` while it is open. The sheets, panels and alerts on it go with it. The application's other windows and the menu bar do not. A canvas and a color given in a style stay as they are.
+- **Button icons.** A button shows an SF Symbol or a picture file before its label, after it, or over it. Over the label it is larger than the text and alone takes the button's color.
 - **Radio groups.** A group's options are AppKit's radio buttons with exactly one selected, in a column or a row.
 - **Open panel.** A view can ask for files, folders or either, one or several, in a sheet on its window, and is answered with their paths.
 - **Clipboard.** A view can put text on the general pasteboard and read the text on it. Read it only when the person pastes: from macOS 15.4 the system can ask them before it lets an application read what another one copied.

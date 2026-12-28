@@ -37,16 +37,16 @@ Split components only.[^composer]
 
 | Package | Why |
 |---|---|
-| `ext-appkit` ^0.12.3 | the AppKit bindings every call in `AppkitWindowingAPI` goes to |
-| `venusian-surface/contracts` ^0.12.1 | a `venusian/topside` component: the windowing and drawing contracts, value objects and states |
-| `venusian-surface/nuts-and-bolts` ^0.12.1 | a `venusian/topside` component: `Color`, which the toolkit's widgets are painted with |
-| `venusian-surface/drawing` ^0.12.1 | a `venusian/topside` component: `PixelSurface`, `ShaderSurface` |
-| `venusian-surface/toolkits` ^0.12.1 | a `venusian/topside` component: `ToolkitAPI`, `ToolkitLibraryConnectionBridge`, `Kit`, `ToolkitMailbox` |
-| `venusian-surface/windowing` ^0.12.1 | a `venusian/topside` component: the base classes the bridge, its API, its windows and any sleeper extend |
+| `ext-appkit` ^0.12.4 | the AppKit bindings every call in `AppkitWindowingAPI` goes to |
+| `venusian-surface/contracts` ^0.12.2 | a `venusian/topside` component: the windowing and drawing contracts, value objects and states |
+| `venusian-surface/nuts-and-bolts` ^0.12.2 | a `venusian/topside` component: `Color`, which the toolkit's widgets are painted with |
+| `venusian-surface/drawing` ^0.12.2 | a `venusian/topside` component: `PixelSurface`, `ShaderSurface` |
+| `venusian-surface/toolkits` ^0.12.2 | a `venusian/topside` component: `ToolkitAPI`, `ToolkitLibraryConnectionBridge`, `Kit`, `ToolkitMailbox` |
+| `venusian-surface/windowing` ^0.12.2 | a `venusian/topside` component: the base classes the bridge, its API, its windows and any sleeper extend |
 | `venusian-voyager/contracts` ^0.12.0 | a `venusian/framework` component: `FrameworkCore`, `LoopResource` |
 | `venusian-voyager/nuts-and-bolts` ^0.12.0 | a `venusian/framework` component: `ServiceProvider`, `device_os_family()` |
 
-The `venusian-surface/*` floor is 0.12.1, the Topside release whose widget options, focus events and aspect ratio this package implements; the `venusian-voyager/*` floor is 0.12.0.
+The `venusian-surface/*` floor is 0.12.2, the Topside release whose canvas input, scrolling, file drop, menus, dialogs, tabs, clipboard, appearance and icon position this package implements; the `venusian-voyager/*` floor is 0.12.0.
 
 # Classes
 
@@ -58,7 +58,9 @@ The `venusian-surface/*` floor is 0.12.1, the Topside release whose widget optio
 | `Toolkits\AppkitToolkitAPI` | extends `Surface\Toolkits\ToolkitAPI`; native toolkit calls separate from windowing |
 | `Toolkits\FileDrops` | files dragged over one window, handed to the innermost primitive that accepts them; see [input](/input.md) |
 | `Toolkits\AppkitClipboard` | text on an `NSPasteboard`; see [below](#open-panel-and-clipboard) |
+| `Toolkits\AppkitTrash` | the user's Trash through `NSFileManager`; see [below](#the-trash) |
 | `Toolkits\AppkitDialog` | a sheet that holds a view; see [below](#dialogs-and-radio-groups) |
+| `UI\AppkitButton` | `TKButton` over an `NSButton`. With the icon above the label, the button's font is the icon's, since AppKit draws a symbol at it whatever the image's size is set to, and the label is an attributed title with a font of its own. Such a label is given `labelColor` when the button has a color, since a title with none, or with `controlTextColor`, takes the tint |
 | `UI\AppkitRadioGroup` | `TKRadioGroup` over `NSButton`s made as radio buttons, in a stack view of their own |
 | `Menus\AppkitMenuBar` | the menu bar of a window, or of the application while none has the focus |
 | `Menus\AppkitContextMenu` | one menu popped up at a point of a view; see [below](#context-menus) |
@@ -117,7 +119,11 @@ A menu item's key equivalent is one character and a mask of modifiers.
 
 `AppkitToolkitAPI::applyAppearance()` sets the `appearance` of the window's `NSWindow`: Aqua for `LIGHT`, dark Aqua for `DARK`, null for `SYSTEM`, with which the window follows the application, and that the system. `NSApplication`'s own is not touched, since it changes every window. Sheets, panels and alerts on the window have none of their own and take the window's, also when it changes while they are open. A window that is not open answers false.
 
-`Feature/AppkitWindowAppearanceTest` opens one window and a sheet on it, and reads `effectiveAppearance()` back from both. 1 passed (15 assertions) on the Mac, 2026-12-26, on NTS and ZTS.
+`shownAppearance()` reads the window's `effectiveAppearance` and answers `DARK` when the name has *Dark* in it, as every dark variant's does, those of Increase Contrast and vibrancy too. `watchAppearance()` observes that property with an `ObjCObserver`, one for each window, until the window closes. AppKit changes it with the window's own appearance, with the application's and with the system's. A change of the system's comes from the run loop with no event, so the observer ends the wait for the next event with `AppkitWindow::endWait()`, and topside's mail goes out at once.
+
+`bringForward()` takes the window out of the Dock if it is there, then sends `makeKeyAndOrderFront:`. The application is not activated: it is asked for from the application's own menu or window.
+
+`Feature/AppkitWindowAppearanceTest` opens one window and a sheet on it, reads `effectiveAppearance()` back from both, and has the application's appearance changed under a window that has none of its own, which reaches the window as a change of the system's does. 1 passed (23 assertions) on the Mac, ZTS, 2026-12-27.
 
 # Dialogs and radio groups
 
@@ -125,13 +131,19 @@ A dialog that holds a view is an `NSWindow` begun as a sheet with `beginSheet:co
 
 - **Return and Escape** are the key equivalents of the buttons with those roles. From a text field AppKit passes Escape on, and Return only when the field has no action. `AppkitTextInput` has one, so after it has posted `TextSubmitted` it clicks the default button itself (`AppkitToolkitAPI::pressDefault()`), when Return or Enter sent the action. A combo box does not: Return there takes its text.
 - **Size.** `fittingSize` of the content, asked while two constraints of priority 480 hold it small. A child that fills wishes for 100,000 points at 200, and would get them otherwise.
-- **The keyboard afterwards.** AppKit leaves no key window as the sheet ends, so the window under it is made key.
+- **The keyboard afterwards.** AppKit leaves no key window as a sheet ends, so the window under it is made key (`Concerns\GivesBackTheKeyboard`). This is so of a dialog, an alert and the open and save panels. An alert's or a panel's sheet is still up as its completion handler runs, so it is ordered out there first, and the window has the keyboard before anyone is answered.
 - **Panels and alerts** asked for while a dialog is open are sheets on its sheet. On the window, AppKit would keep them until the dialog is gone.
 - **`windowFor()`** answers the window a widget is in. A text field and a canvas watch that window's first responder.
 - **Files dropped on a dialog** are not taken, which is logged once.
 - **A radio group** is an `NSStackView` of its own: AppKit has the radio buttons of one superview and one action clear each other.
 
-`Feature/AppkitDialogTest` opens one window and works its sheets with mouse and key events from the application's queue, made from key codes. 1 passed (64 assertions) on the Mac, 2026-12-26. It asks for the keyboard again when another application has taken it. While a system dialog holds the keyboard it cannot get it, and fails.
+`Feature/AppkitDialogTest` opens one window and works its sheets with mouse and key events from the application's queue, made from key codes. 1 passed (73 assertions) on the Mac, 2026-12-26. It asks for the keyboard again when another application has taken it. While a system dialog holds the keyboard it cannot get it, and fails.
+
+# The trash
+
+`AppkitToolkitAPI::trash()` hands over one `AppkitTrash`, behind topside's `WindowKit::trash()`. `put($path)` is `-[NSFileManager trashItemAtURL:resultingItemURL:error:]`: a file, a link by itself, or a folder with what is in it goes to the user's Trash, from which the Finder can put it back. When the file manager refuses, its `NSError`'s description is the answer, as for an item that is not there or a disk that has no Trash. It needs ext-appkit with `NSFileManager`, which is in 0.12.4.
+
+`Unit/AppkitTrashTest` moves a file, a folder and a link of its own from under the temporary folder, finds them in `~/.Trash` and takes them out again. 3 passed (9 assertions) on the Mac, 2026-12-27. No window is opened.
 
 # Open panel and clipboard
 
@@ -143,7 +155,7 @@ A dialog that holds a view is an `NSWindow` begun as a sheet with `beginSheet:co
 - **A pasteboard of its own.** `new AppkitToolkitAPI($pasteboard)` keeps text there instead, which is how a test leaves the person's clipboard alone.
 - **Text that is not UTF-8** would empty the pasteboard and report success. Topside refuses it first.
 
-`Feature/AppkitFolderChooserAndClipboardTest` opens one window, reads what the panel was told for three requests, and ends its sheet from the program. 1 passed (22 assertions) on the Mac, 2026-12-26.
+`Feature/AppkitFolderChooserAndClipboardTest` opens one window, reads what the panel was told for three requests, and ends its sheet from the program, and does the same with a save panel. 1 passed (31 assertions) on the Mac, 2026-12-26.
 
 # Windowing calls
 

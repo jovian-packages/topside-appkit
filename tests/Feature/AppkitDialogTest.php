@@ -35,7 +35,10 @@ class AppkitDialogPage extends Component
 
     public function render(): Element
     {
-        return Column::make()->padding(20)->with(Label::make('The window under the dialog'));
+        return Column::make()->padding(20)->with(
+            Label::make('The window under the dialog'),
+            TextInput::make()->name('under'),
+        );
     }
 
     public function ask(AppkitDialogOptions $view): AppkitDialogOptions
@@ -140,13 +143,16 @@ it('shows a view as a sheet, with the loop turning, and is answered once by its 
             return $application->isActive() && $one->isKeyWindow();
         });
 
-        // A key as a keyboard's, through the application's own queue.
-        $key = static function (int $code) use ($application, $native, $holds): void {
-            expect($holds($native->attachedSheet()))->toBeTrue('the sheet does not have the keyboard');
+        // A key as a keyboard's, through the application's own queue, for whatever has the keyboard.
+        $post = static function (int $code) use ($application): void {
             $source = CGEventSource::create(CGEventSourceStateID::PRIVATE);
             foreach ([true, false] as $down) {
                 $application->postEventAtStart(NSEvent::eventWithCGEvent(CGEvent::createKeyboardEvent($source, $code, $down)), false);
             }
+        };
+        $key = static function (int $code) use ($native, $holds, $post): void {
+            expect($holds($native->attachedSheet()))->toBeTrue('the sheet does not have the keyboard');
+            $post($code);
         };
         $click = static function (NSView $view) use ($application): void {
             $rect = $view->convertRectToView($view->bounds(), null);
@@ -166,6 +172,26 @@ it('shows a view as a sheet, with the loop turning, and is answered once by its 
         };
 
         expect($holds($native))->toBeTrue(implode(' ', $log->records));
+
+        // An alert on the window itself. Answered, the window has the keyboard without being clicked, and a
+        // key reaches the field that had it.
+        $under = $kit->content()->children()[0]->find('under')->native();
+        $native->makeFirstResponder($under);
+        $answered = null;
+        $page->alert(new Alert('Sure?', buttons: ['Yes', 'No']), static function (AlertAnswered $answer) use (&$answered): void {
+            $answered = $answer;
+        });
+        expect($until(static fn (): bool => !is_null($native->attachedSheet())))->toBeTrue();
+        $key(36);
+        expect($until(static function () use (&$answered, $native): bool {
+            return !is_null($answered) && is_null($native->attachedSheet());
+        }))->toBeTrue('Return answered no alert')
+            ->and($answered->button)->toBe(0)
+            ->and($until($native->isKeyWindow(...)))->toBeTrue('the window did not get the keyboard back from the alert');
+        $post(0);
+        expect($until(static fn (): bool => $under->stringValue() === 'a'))->toBeTrue('a key reached nothing after the alert');
+        $rests();
+        $rest = [];
 
         // The call comes back with the sheet up and nobody answered.
         $view = $page->ask(new AppkitDialogOptions());
@@ -245,6 +271,16 @@ it('shows a view as a sheet, with the loop turning, and is answered once by its 
         $page->heard = [];
         $view = $open();
         $sheet = $native->attachedSheet();
+        $seen = false;
+        $view->alert(new Alert('Noted'), static function () use (&$seen): void {
+            $seen = true;
+        });
+        expect($until(static fn (): bool => !is_null($sheet->attachedSheet())))->toBeTrue();
+        $sheet->endSheetReturnCode($sheet->attachedSheet(), NSAlertFirstButtonReturn);
+        expect($until(static function () use (&$seen, $sheet): bool {
+            return $seen && is_null($sheet->attachedSheet());
+        }))->toBeTrue()
+            ->and($until($sheet->isKeyWindow(...)))->toBeTrue('the dialog did not get the keyboard back from the alert');
         $view->alert(new Alert('Really?', buttons: ['Yes', 'No']), static fn (AlertAnswered $answer) => $view->answerDialog($answer->button));
         expect($until(static fn (): bool => !is_null($sheet->attachedSheet())))->toBeTrue()
             ->and($native->attachedSheet()->isEqual($sheet))->toBeTrue();

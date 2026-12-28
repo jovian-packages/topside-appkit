@@ -145,9 +145,10 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
             ->and([$geometry->width, $geometry->height])->toBe([(int) round($pixels->width), (int) round($pixels->height)])
             ->and($geometry->width)->toBe((int) round(480 * $geometry->scale))
             ->and($geometry->format)->toBeNull()
-            ->and($shader->backing()->handle->kind)->toBe(NativeHandleKind::COCOA_LAYER)
-            ->and($shader->backing()->handle->address)->toBe($view->layer()->pointer())
+            ->and($shader->backing()->handle->kind)->toBe(NativeHandleKind::COCOA_VIEW)
+            ->and($shader->backing()->handle->address)->toBe($view->pointer())
             ->and($shader->backing()->handle->address)->not->toBe(0)
+            ->and(NSView::fromPointer($shader->backing()->handle->address)->layer()->pointer())->toBe($view->layer()->pointer())
             ->and($shader->backing()->memory)->toBeNull()
             ->and($attached)->toHaveCount(1)
             ->and([$attached[0]->window, $attached[0]->path, $attached[0]->uuid])->toBe(['main', 'root.stage', $canvas->uuid()]);
@@ -168,11 +169,11 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
         expect($shader->generation())->toBeGreaterThan($before)
             ->and([$shader->geometry()->width, $shader->geometry()->height])->toBe([(int) round($grown->width), (int) round($grown->height)])
             ->and($shader->geometry()->width)->toBe((int) round(640 * $geometry->scale))
-            ->and($shader->backing()->handle->address)->toBe($view->layer()->pointer())
+            ->and($shader->backing()->handle->address)->toBe($view->pointer())
             ->and($resized)->not->toBeEmpty()
             ->and([end($resized)->width, end($resized)->height])->toBe([$shader->geometry()->width, $shader->geometry()->height]);
 
-        // A pixel surface is given the layer too: AppKit lends no memory.
+        // A pixel surface is given the view too: AppKit lends no memory.
         $pixel = new PixelSurface();
         /** @var AppkitCanvas $second */
         $second = $root->canvas('picture', $pixel);
@@ -183,8 +184,8 @@ it('hosts a surface on the layer of a view in an open window, keeps it in line w
         }
 
         expect($second->drawable())->toBeTrue(implode(' ', $log->records))
-            ->and($pixel->backing()->handle->kind)->toBe(NativeHandleKind::COCOA_LAYER)
-            ->and($pixel->backing()->handle->address)->toBe($second->native()->layer()->pointer())
+            ->and($pixel->backing()->handle->kind)->toBe(NativeHandleKind::COCOA_VIEW)
+            ->and($pixel->backing()->handle->address)->toBe($second->native()->pointer())
             ->and($pixel->backing()->handle->address)->not->toBe($shader->backing()->handle->address)
             ->and($pixel->backing()->memory)->toBeNull()
             ->and($pixel->geometry()->format)->toBe(PixelFormat::ARGB8888);

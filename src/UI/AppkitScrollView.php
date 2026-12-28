@@ -57,6 +57,8 @@ class AppkitScrollView extends TKScrollView
         $this->view = NSScrollView::initWithFrame(new NSRect(0, 0, 200, 200));
         $this->view->setHasHorizontalScroller($this->horizontal);
         $this->view->setHasVerticalScroller($this->vertical);
+        // A bar is shown only while there is something to scroll to along it.
+        $this->view->setAutohidesScrollers(true);
 
         // The clip view goes in before the document: a scroll view given a new one lets go of its document.
         // It draws no background, which the scroll view passes on to the clip view it has.
