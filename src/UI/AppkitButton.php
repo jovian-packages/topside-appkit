@@ -116,7 +116,7 @@ class AppkitButton extends TKButton
     {
         $this->view->setKeyEquivalent(match ($role) {
             ButtonRole::NORMAL => '',
-            ButtonRole::DEFAULT => "\r",
+            ButtonRole::DEFAULT, ButtonRole::DEFAULT_CANCEL => "\r",
             ButtonRole::CANCEL => "\x1b",
         });
     }

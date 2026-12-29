@@ -20,14 +20,18 @@ use Jovian\UIToolkits\Appkit\Drawing\LayerPixels;
 use Surface\Contracts\Drawing\DrawingSurface;
 use Surface\Contracts\Drawing\SurfaceBacking;
 use Surface\Contracts\Drawing\SurfaceGeometry;
+use Surface\Contracts\Windowing\Display;
+use Surface\Contracts\Windowing\WindowMode;
 use Surface\Contracts\Windowing\WindowOptions;
+use Surface\Contracts\Windowing\ChangesWindowMode;
+use Surface\Contracts\Windowing\WindowPlace;
 use Surface\Contracts\Windowing\MixedFunctionWindow;
 use Surface\Contracts\Windowing\StateMachines\HybridWindowState;
 use Surface\Contracts\Windowing\StateMachines\ProvisioningStatus;
 use Surface\Contracts\Windowing\StateMachines\StagedWindowState;
 use Surface\Contracts\Windowing\StateMachines\WindowState;
 
-class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
+class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels, ChangesWindowMode
 {
     use CountsFromTheTop;
 
@@ -40,6 +44,18 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
 
     /** Hands files dragged over the window to the primitives that accept them, once one has. */
     private ?FileDrops $fileDrops = null;
+
+    /** @var array{style: int, frame: \NSRect, level: int}|null what the window was before it was laid bare over a display */
+    private ?array $covered = null;
+
+    /** @var array{0: WindowMode, 1: Display|null}|null a mode to take once AppKit has brought the window out of full screen */
+    private ?array $wanted = null;
+
+    /** Whether AppKit is moving the window into or out of its full screen. */
+    private bool $moving = false;
+
+    /** Whether the window is in AppKit's full screen: from AppKit's notice that it entered to its notice that it left. */
+    private bool $full = false;
 
     public function toolkit(): string
     {
@@ -130,6 +146,7 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
 
             return false;
         });
+        $this->followFullScreen($delegate);
 
         $delegate->on('draggingEntered:', function (NSDraggingInfo $drag): int {
             $operation = $this->fileDrops?->entered($drag->draggingPasteboard(), $drag->draggingLocation(), $drag->draggingSourceOperationMask());
@@ -205,6 +222,10 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
             if($this->api()->closeWindow($this->window))
             {
                 $this->window = null;
+                $this->covered = null;
+                $this->wanted = null;
+                $this->moving = false;
+                $this->full = false;
                 $this->unprovisioned();
             }
             else
@@ -279,9 +300,144 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels
         $this->window?->setTitle($title);
     }
 
+    protected function readPlace(): ?WindowPlace
+    {
+        return is_null($this->window) ? null : $this->api()->placeOf($this->window);
+    }
+
     protected function readFocused(): bool
     {
         return $this->window?->isKeyWindow() ?? false;
+    }
+
+    /**
+     * The display AppKit has the window on, staged or opened by a toolkit; null while it is not open,
+     * and while AppKit has it on no screen.
+     */
+    public function display(): ?Display
+    {
+        return is_null($this->window) ? null : $this->api()->displayOf($this->window);
+    }
+
+    /**
+     * Asks AppKit for the mode. Borderless and windowed are taken on the spot. Full screen is entered
+     * and left by AppKit over turns of its run loop, and AppKit drops an ask made while it is moving
+     * the window. So a mode asked for while the window is in full screen, or on its way in or out,
+     * is kept and taken once AppKit says it is done, and mode() is the new one then.
+     */
+    public function setMode(WindowMode $mode, ?Display $display = null): bool
+    {
+        if (is_null($this->window)) {
+            $this->bridge->logFailure("Window [{$this->name}] was not taken to [{$mode->value}]: it is not open.");
+
+            return false;
+        }
+
+        $api = $this->api();
+
+        if ($this->moving) {
+            // AppKit is moving the window: what was asked for is taken when it is done.
+            $this->wanted = [$mode, $display];
+
+            return true;
+        }
+
+        if ($this->full) {
+            if ($mode !== WindowMode::FULL_SCREEN) {
+                // Out of AppKit's full screen first; what was asked for is taken once it is out.
+                $this->wanted = [$mode, $display];
+                $this->moving = true;
+                $api->toggleFullScreen($this->window);
+            }
+
+            return true;
+        }
+
+        if (!is_null($this->covered)) {
+            $api->uncover($this->window, $this->covered);
+            $this->covered = null;
+        }
+
+        if (!is_null($display)) {
+            $api->moveOnto($this->window, $display);
+        }
+
+        if ($mode === WindowMode::BORDERLESS) {
+            $this->covered = $api->cover($this->window, $display);
+        } elseif ($mode === WindowMode::FULL_SCREEN) {
+            $this->moving = true;
+            $api->toggleFullScreen($this->window);
+        }
+
+        return true;
+    }
+
+    public function resize(int $width, int $height): bool
+    {
+        if (is_null($this->window) || $this->moving || $this->full || !is_null($this->covered) || ($width < 1) || ($height < 1)) {
+            return false;
+        }
+
+        $this->api()->resize($this->window, $width, $height);
+
+        return true;
+    }
+
+    /**
+     * Full screen once AppKit says the window has entered it, and until AppKit says it has left;
+     * borderless while it is laid bare over a display; otherwise windowed. A mode that was asked for
+     * while AppKit was moving the window is taken here, the turn after AppKit is done.
+     */
+    protected function readMode(): ?WindowMode
+    {
+        if (is_null($this->window)) {
+            return null;
+        }
+
+        if (!$this->moving && !is_null($this->wanted)) {
+            [$mode, $display] = $this->wanted;
+            $this->wanted = null;
+            $this->setMode($mode, $display);
+        }
+
+        return match (true) {
+            $this->full => WindowMode::FULL_SCREEN,
+            !is_null($this->covered) => WindowMode::BORDERLESS,
+            default => WindowMode::WINDOWED,
+        };
+    }
+
+    /**
+     * AppKit's notices of a window moving into and out of its full screen, whoever asked for it: this
+     * window, the menu, or the window's own green button. The window is in full screen from the notice
+     * that it entered to the notice that it left; a move AppKit gives up leaves it as it was.
+     */
+    private function followFullScreen(ObjCDelegate $delegate): void
+    {
+        $delegate->on('windowWillEnterFullScreen:', function (): void {
+            $this->moving = true;
+        });
+        $delegate->on('windowDidEnterFullScreen:', function (): void {
+            $this->moving = false;
+            $this->full = true;
+        });
+        $delegate->on('windowWillExitFullScreen:', function (): void {
+            $this->moving = true;
+        });
+        $delegate->on('windowDidExitFullScreen:', function (): void {
+            $this->moving = false;
+            $this->full = false;
+        });
+        $delegate->on('windowDidFailToEnterFullScreen:', function (): void {
+            $this->moving = false;
+            $this->full = false;
+            $this->bridge->logFailure("Window [{$this->name}] stays out of full screen: AppKit gave up taking it there.");
+        });
+        $delegate->on('windowDidFailToExitFullScreen:', function (): void {
+            $this->moving = false;
+            $this->full = true;
+            $this->bridge->logFailure("Window [{$this->name}] stays in full screen: AppKit gave up taking it out.");
+        });
     }
 
     /**

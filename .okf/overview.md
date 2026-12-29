@@ -37,7 +37,7 @@ Split components only.[^composer]
 
 | Package | Why |
 |---|---|
-| `ext-appkit` ^0.12.4 | the AppKit bindings every call in `AppkitWindowingAPI` goes to |
+| `ext-appkit` ^0.12.5 | the AppKit bindings every call in `AppkitWindowingAPI` goes to |
 | `venusian-surface/contracts` ^0.12.2 | a `venusian/topside` component: the windowing and drawing contracts, value objects and states |
 | `venusian-surface/nuts-and-bolts` ^0.12.2 | a `venusian/topside` component: `Color`, which the toolkit's widgets are painted with |
 | `venusian-surface/drawing` ^0.12.2 | a `venusian/topside` component: `PixelSurface`, `ShaderSurface` |
@@ -46,7 +46,7 @@ Split components only.[^composer]
 | `venusian-voyager/contracts` ^0.12.0 | a `venusian/framework` component: `FrameworkCore`, `LoopResource` |
 | `venusian-voyager/nuts-and-bolts` ^0.12.0 | a `venusian/framework` component: `ServiceProvider`, `device_os_family()` |
 
-The `venusian-surface/*` floor is 0.12.2, the Topside release whose canvas input, scrolling, file drop, menus, dialogs, tabs, clipboard, appearance and icon position this package implements; the `venusian-voyager/*` floor is 0.12.0.
+The `venusian-surface/*` floor is 0.12.3, the Topside release whose canvas input, scrolling, file drop, menus, dialogs, tabs, clipboard, appearance, icon position, window place and date pattern this package implements; the `venusian-voyager/*` floor is 0.12.0.
 
 # Classes
 
@@ -66,6 +66,7 @@ The `venusian-surface/*` floor is 0.12.2, the Topside release whose canvas input
 | `Menus\AppkitContextMenu` | one menu popped up at a point of a view; see [below](#context-menus) |
 | `Concerns\BuildsMenus` | builds `NSMenu` items from topside's, for both |
 | `Menus\KeyEquivalent` | a shortcut as `NSMenuItem` takes it; see [below](#menu-shortcuts) |
+| `Menus\EditingAction` | the action a standard item of an Edit menu sends to what has the keyboard |
 | `Providers\AppkitServiceProvider` | merges and publishes the config, binds the bridges |
 | `Contracts\AppkitWindowing` | what `AppkitWindowingAPI` answers: `application()`, `activationPolicy()`, `finishLaunching()` |
 | `Concerns\NSApplicationManagement` | `application()`: the shared `NSApplication`, fetched once per object |
@@ -129,7 +130,7 @@ A menu item's key equivalent is one character and a mask of modifiers.
 
 A dialog that holds a view is an `NSWindow` begun as a sheet with `beginSheet:completionHandler:`, its content the dialog's column. The run loop enters no special mode, so the application's loop turns as ever. The calls that begin and end a sheet each take about 0.3 seconds, their animation.
 
-- **Return and Escape** are the key equivalents of the buttons with those roles. From a text field AppKit passes Escape on, and Return only when the field has no action. `AppkitTextInput` has one, so after it has posted `TextSubmitted` it clicks the default button itself (`AppkitToolkitAPI::pressDefault()`), when Return or Enter sent the action. A combo box does not: Return there takes its text.
+- **Return and Escape** are the key equivalents of the buttons with those roles. An `NSButton` has one, so a `default-cancel` button has Return, and Escape comes to it from the sheet's `keyDown:` or from the text field's delegate (`AppkitToolkitAPI::pressDefaultCancel()`). From a text field AppKit passes Escape on, and Return only when the field has no action. `AppkitTextInput` has one, so after it has posted `TextSubmitted` it clicks the default button itself (`AppkitToolkitAPI::pressDefault()`), when Return or Enter sent the action. A combo box does not: Return there takes its text.
 - **Size.** `fittingSize` of the content, asked while two constraints of priority 480 hold it small. A child that fills wishes for 100,000 points at 200, and would get them otherwise.
 - **The keyboard afterwards.** AppKit leaves no key window as a sheet ends, so the window under it is made key (`Concerns\GivesBackTheKeyboard`). This is so of a dialog, an alert and the open and save panels. An alert's or a panel's sheet is still up as its completion handler runs, so it is ordered out there first, and the window has the keyboard before anyone is answered.
 - **Panels and alerts** asked for while a dialog is open are sheets on its sheet. On the window, AppKit would keep them until the dialog is gone.

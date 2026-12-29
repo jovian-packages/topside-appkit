@@ -17,7 +17,9 @@ use NSButton;
 use NSClickGestureRecognizer;
 use NSColor;
 use NSCursor;
+use NSDateFormatter;
 use NSEdgeInsets;
+use NSLocale;
 use NSEvent;
 use NSEventMask;
 use NSFont;
@@ -256,7 +258,19 @@ class AppkitToolkitAPI extends ToolkitAPI
      */
     public function pressDefault(TKPrimitive $from): void
     {
-        self::defaultButton(self::rootOf($from))?->native()->performClick(null);
+        self::button(self::rootOf($from), static fn (ButtonRole $role): bool => $role->isDefault())?->native()->performClick(null);
+    }
+
+    /**
+     * Clicks the button that both Return and Escape press, in the content a primitive is in, and says whether
+     * there was one. An NSButton has one key, which is Return for such a button, so Escape comes here.
+     */
+    public function pressDefaultCancel(TKPrimitive $from): bool
+    {
+        $button = self::button(self::rootOf($from), static fn (ButtonRole $role): bool => $role === ButtonRole::DEFAULT_CANCEL);
+        $button?->native()->performClick(null);
+
+        return !is_null($button);
     }
 
     private static function rootOf(TKPrimitive $primitive): TKPrimitive
@@ -268,18 +282,23 @@ class AppkitToolkitAPI extends ToolkitAPI
         return $primitive;
     }
 
-    private static function defaultButton(TKPrimitive $primitive): ?AppkitButton
+    /**
+     * The first button shown and enabled whose role is asked for.
+     *
+     * @param Closure(ButtonRole): bool $wanted
+     */
+    private static function button(TKPrimitive $primitive, Closure $wanted): ?AppkitButton
     {
         if (!$primitive->isVisible() || !$primitive->isEnabled()) {
             return null;
         }
 
         if ($primitive instanceof AppkitButton) {
-            return $primitive->role() === ButtonRole::DEFAULT ? $primitive : null;
+            return $wanted($primitive->role()) ? $primitive : null;
         }
 
         foreach ($primitive instanceof TKPrimitiveGroup ? $primitive->children() : [] as $child) {
-            if (!is_null($button = self::defaultButton($child))) {
+            if (!is_null($button = self::button($child, $wanted))) {
                 return $button;
             }
         }
@@ -618,6 +637,11 @@ class AppkitToolkitAPI extends ToolkitAPI
         return $this->trash ??= new AppkitTrash();
     }
 
+    public function datePattern(string $fields): ?string
+    {
+        return NSDateFormatter::dateFormatFromTemplateOptionsLocale($fields, 0, NSLocale::currentLocale());
+    }
+
     public function showSaveDialog(MixedFunctionWindow $window, SaveRequest $request, Closure $answered): void
     {
         $nativeWindow = $this->sheetHost($window);
@@ -725,8 +749,8 @@ class AppkitToolkitAPI extends ToolkitAPI
             AlertStyle::CRITICAL => NSAlertStyle::CRITICAL,
         });
 
-        foreach ($alert->buttons as $label) {
-            $nsAlert->addButtonWithTitle($label);
+        foreach ($alert->buttons as $place => $label) {
+            $nsAlert->addButtonWithTitle($label)->setHasDestructiveAction($place === $alert->destructive);
         }
 
         // The alert's sheet is still up as the handler is called, so it is ordered out here, and the keyboard

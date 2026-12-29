@@ -16,6 +16,7 @@ use Surface\Toolkits\Menus\Shortcut;
 use Surface\Toolkits\Menus\Separator;
 use Surface\Toolkits\Menus\StandardItem;
 use Surface\Contracts\Toolkits\Menus\MenuNode;
+use Jovian\UIToolkits\Appkit\Menus\EditingAction;
 use Jovian\UIToolkits\Appkit\Menus\KeyEquivalent;
 
 /**
@@ -137,6 +138,14 @@ trait BuildsMenus
                 continue;
             }
 
+            if ($node instanceof StandardItem && !is_null($editing = EditingAction::of($node))) {
+                $item = $this->makeEditingItem($node->label, $ancestorsEnabled && $node->enabled, $editing);
+                $target->addItem($item);
+                $this->itemsById[$node->id] = [$item];
+
+                continue;
+            }
+
             if ($node instanceof StandardItem) {
                 $item = $this->makeActionItem(
                     $node->label,
@@ -161,6 +170,19 @@ trait BuildsMenus
                 $this->itemsById[$node->id] = [$item];
             }
         }
+    }
+
+    /**
+     * An item with no target of its own: AppKit offers its action to the view that has the keyboard, and to
+     * those around it until one takes it.
+     */
+    private function makeEditingItem(string $label, bool $enabled, EditingAction $editing): NSMenuItem
+    {
+        $item = NSMenuItem::initWithTitleActionKeyEquivalent($label, $editing->selector, KeyEquivalent::character($editing->shortcut->key));
+        $item->setKeyEquivalentModifierMask(KeyEquivalent::mask($editing->shortcut));
+        $item->setEnabled($enabled);
+
+        return $item;
     }
 
     protected function makeActionItem(

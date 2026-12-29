@@ -6,10 +6,13 @@ use NSRect;
 use NSSize;
 use NSView;
 use Closure;
+use NSEvent;
 use NSWindow;
+use ObjCKeyWindow;
 use NSWindowStyleMask;
 use NSBackingStoreType;
 use NSLayoutConstraint;
+use Surface\Contracts\Input\Key;
 use Surface\Contracts\Toolkits\UI\TKColumn;
 use Surface\Contracts\Toolkits\UI\TKPrimitive;
 use Surface\Contracts\Toolkits\Dialogs\NativeDialog;
@@ -23,7 +26,7 @@ final class AppkitDialog implements NativeDialog
 {
     use GivesBackTheKeyboard;
 
-    private readonly NSWindow $sheet;
+    private readonly ObjCKeyWindow $sheet;
 
     private readonly NSView $view;
 
@@ -44,10 +47,13 @@ final class AppkitDialog implements NativeDialog
         TKColumn $content,
         private readonly Closure $closed,
     ) {
-        $this->sheet = NSWindow::initWithContentRectStyleMaskBackingDefer(
+        // It hears the keys that nothing in the sheet takes, and Escape is one when no button has it.
+        $this->sheet = ObjCKeyWindow::initWithContentRectStyleMaskBackingDefer(
             new NSRect(0, 0, 100, 100), NSWindowStyleMask::TITLED, NSBackingStoreType::BUFFERED, false,
         );
         $this->sheet->setReleasedWhenClosed(false);
+        $this->sheet->on('keyDown:', static fn (NSEvent $event): bool => Key::fromDarwin($event->keyCode()) === Key::ESCAPE
+            && $content->kit()->api()->pressDefaultCancel($content));
         $this->sheet->setAutorecalculatesKeyViewLoop(true);
 
         $this->view = $content->native();
@@ -107,6 +113,7 @@ final class AppkitDialog implements NativeDialog
             $this->begun = false;
         }
 
+        $this->sheet->off('keyDown:');
         $this->sheet->setContentView(null);
         ($this->closed)($this);
     }

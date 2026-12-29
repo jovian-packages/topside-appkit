@@ -4,6 +4,7 @@ namespace Jovian\UIToolkits\Appkit\UI;
 
 use NSRect;
 use NSObject;
+use ObjCDelegate;
 use ObjCTarget;
 use NSStackView;
 use NSTextField;
@@ -32,6 +33,8 @@ class AppkitTextInput extends TKTextInput
     protected NSTextField $view;
 
     protected ?ObjCTarget $target = null;
+
+    protected ?ObjCDelegate $commands = null;
 
     protected ?NSObject $observer = null;
 
@@ -170,6 +173,20 @@ class AppkitTextInput extends TKTextInput
         $this->view->setTarget($this->target);
         $this->view->setAction(ObjCTarget::ACTION);
 
+        // The field asks this about each editing command before it does it. Escape is the one named here: it is
+        // told, and then left to AppKit, unless it presses a button of the dialog the field is in.
+        $this->commands = new ObjCDelegate('NSTextFieldDelegate');
+        $this->commands->on('control:textView:doCommandBySelector:', function (NSObject $field, NSObject $editor, string $selector): bool {
+            if ($selector !== 'cancelOperation:') {
+                return false;
+            }
+
+            $this->cancelled();
+
+            return $this->kit->api()->pressDefaultCancel($this);
+        });
+        $this->view->setDelegate($this->commands);
+
         $this->observer = NSNotificationCenter::defaultCenter()->addObserverForNameObjectQueueUsingBlock(
             NSControlTextDidChangeNotification,
             $this->view,
@@ -210,6 +227,7 @@ class AppkitTextInput extends TKTextInput
         [$this->responder, $this->watched] = [null, null];
 
         $this->view->setTarget(null);
-        $this->target = null;
+        $this->view->setDelegate(null);
+        [$this->target, $this->commands] = [null, null];
     }
 }

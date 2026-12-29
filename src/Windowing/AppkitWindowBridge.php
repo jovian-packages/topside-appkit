@@ -13,9 +13,25 @@ use Voyager\Contracts\IOPools\LoopResource;
 use Voyager\Contracts\IOPools\IOPoolsException;
 use Surface\Contracts\Toolkits\ToolkitWindowFactory;
 use Surface\Windowing\WindowingLibraryConnectionBridge;
+use Surface\Contracts\Windowing\Display;
+use Surface\Contracts\Windowing\NativeWindow;
+use Surface\Contracts\Windowing\ListsDisplays;
 
-class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements ToolkitWindowFactory
+class AppkitWindowBridge extends WindowingLibraryConnectionBridge implements ToolkitWindowFactory, ListsDisplays
 {
+    /**
+     * @return list<Display> every display AppKit lists, the main one first
+     */
+    public function displays(): array
+    {
+        return $this->online() ? $this->api->displays() : [];
+    }
+
+    public function displayOf(NativeWindow $window): ?Display
+    {
+        return ($window instanceof AppkitWindow) ? $window->display() : null;
+    }
+
     protected NSApplicationActivationPolicy $app_activation_policy = NSApplicationActivationPolicy::PROHIBITED;
 
     /**

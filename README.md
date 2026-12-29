@@ -5,7 +5,7 @@ Build a native macOS interface with [Venusian Topside](https://github.com/Venusi
 ## Requirements
 
 - macOS and a graphical session for windows. CI covers Sequoia on PHP 8.4, 8.5 and 8.6, both NTS and ZTS.
-- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.4`.
+- PHP `~8.4.27 || ^8.5.12` and [ext-appkit](https://github.com/php-io-extensions/appkit) `^0.12.5`.
 - For audio and video widgets, [ext-avkit](https://github.com/php-io-extensions/avkit) `^0.12.0`. The widgets use AVKit directly. No other Jovian package is required.
 
 ## Install
@@ -63,6 +63,7 @@ A stage falls back to the windowing default when its own setting is unset. Core 
 
 ## Behaviour
 
+- **Modes and displays.** A window can be windowed, borderless over a whole display, or in the system's full screen, changed while it is open; the bridge lists the displays with their size, scale and refresh rate.
 - **Windows and canvases.** A staged window hosts a surface directly. A toolkit window can host one in a canvas. Neither lends pixel memory. A stage exposes a `COCOA_LAYER` handle. A canvas exposes a `COCOA_VIEW` handle, its own view: a painter takes the view's layer from it, or places a view of its own in it. Use `new ShaderSurface()` for a painter that shows its own frames. AppKit refuses a named creation API such as `new ShaderSurface('metal')`.
 - **Input.** AppKit watches keyboard and pointer events in the application. On a stage, enable text entry for composed text. In a toolkit window the controls handle text entry themselves, and a focusable canvas takes the keyboard as they do: by a click, by Tab, or from code. It posts keys, committed text (dead keys and input methods included) and the editing commands macOS makes of keys by the person's own key bindings. Text still being composed is not shown.
 - **Pointer on a canvas.** A canvas posts the presses, releases, moves and scrolls it listens for, with positions from its upper-left corner, and keeps a drag until the button is let go, outside the window too. What it does not listen for goes on to what is around it. Rectangles of a canvas can have a cursor or a tooltip, shown by AppKit.

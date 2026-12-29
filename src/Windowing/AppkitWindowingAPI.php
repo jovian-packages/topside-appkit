@@ -8,6 +8,7 @@ use NSRect;
 use NSView;
 use NSEvent;
 use NSPoint;
+use NSScreen;
 use NSTimer;
 use Throwable;
 use NSRunLoop;
@@ -30,8 +31,12 @@ use Surface\Contracts\Drawing\DrawingSurface;
 use Surface\Contracts\Drawing\SurfaceGeometry;
 use Surface\Contracts\Drawing\NativeHandleKind;
 use Surface\Contracts\Windowing\WindowOptions;
+use Surface\Contracts\Windowing\WindowPlace;
 use Jovian\UIToolkits\Appkit\Contracts\AppkitWindowing;
 use Jovian\UIToolkits\Appkit\Concerns\NSApplicationManagement;
+use NSSize;
+use NSWindowCollectionBehavior;
+use Surface\Contracts\Windowing\Display;
 
 class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
 {
@@ -310,6 +315,7 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
         $window->setReleasedWhenClosed(false);
         $window->setTitle($options->title);
         $window->center();
+        $this->placeWindow($window, $options->place);
 
         $window->setAcceptsMouseMovedEvents(true);
 
@@ -328,6 +334,182 @@ class AppkitWindowingAPI extends WindowingAPI implements AppkitWindowing
         }
 
         return $window;
+    }
+
+    /**
+     * Puts a window where it was asked to be, moved to lie within what is usable of the display that shows most
+     * of it, or of the main one when none does. With no place asked for it stays as it is.
+     */
+    private function placeWindow(NSWindow $window, ?WindowPlace $place): void
+    {
+        $screens = NSScreen::screens();
+
+        if (is_null($place) || $screens === []) {
+            return;
+        }
+
+        $size = $window->frame();
+        $wanted = new NSRect($place->x, $this->flip($place->y + $size->height), $size->width, $size->height);
+        $shown = array_map(static fn (NSScreen $screen): float => self::shared($wanted, $screen->visibleFrame()), $screens);
+        $room = $screens[(int) array_search(max($shown), $shown, true)]->visibleFrame();
+
+        $width = min($size->width, $room->width);
+        $height = min($size->height, $room->height);
+        $window->setFrameDisplay(new NSRect(
+            max($room->x, min($wanted->x, $room->x + $room->width - $width)),
+            max($room->y, min($wanted->y, $room->y + $room->height - $height)),
+            $width,
+            $height,
+        ), false);
+    }
+
+    /**
+     * Where a window is, or null while it fills a display of its own.
+     */
+    public function placeOf(NSWindow $window): ?WindowPlace
+    {
+        if (($window->styleMask() & NSWindowStyleMask::FULL_SCREEN->value) !== 0 || NSScreen::screens() === []) {
+            return null;
+        }
+
+        $frame = $window->frame();
+
+        return new WindowPlace((int) round($frame->x), (int) round($this->flip($frame->y + $frame->height)));
+    }
+
+    /**
+     * Every display, the main one first, as AppKit lists them: each screen's number, name, frame in
+     * points counted from the main display's upper-left corner, scale and refresh rate.
+     *
+     * @return list<Display>
+     */
+    public function displays(): array
+    {
+        return array_map(fn (NSScreen $screen): Display => $this->display($screen), NSScreen::screens());
+    }
+
+    /**
+     * The display the window is on, which AppKit takes as the one showing most of it; null for a
+     * window that is on none.
+     */
+    public function displayOf(NSWindow $window): ?Display
+    {
+        $screen = $window->screen();
+
+        return is_null($screen) ? null : $this->display($screen);
+    }
+
+    /**
+     * Asks AppKit to take the window into its full screen, or out of it. AppKit animates the window
+     * over turns of its run loop, and tells the window's delegate when it is done. A window is
+     * made able to enter full screen first, since AppKit lets only a window marked for it.
+     */
+    public function toggleFullScreen(NSWindow $window): void
+    {
+        $window->setCollectionBehavior($window->collectionBehavior() | NSWindowCollectionBehavior::FULL_SCREEN_PRIMARY->value);
+        $window->toggleFullScreen(null);
+    }
+
+    /**
+     * Makes the window bare and lays it over the whole of a display, above the menu bar, and answers
+     * what it was, for uncover() to put back. The display keeps its own mode.
+     *
+     * @return array{style: int, frame: NSRect, level: int}
+     */
+    public function cover(NSWindow $window, ?Display $display): array
+    {
+        $was = ['style' => $window->styleMask(), 'frame' => $window->frame(), 'level' => $window->level()];
+        $screen = $this->screen($display) ?? $window->screen() ?? NSScreen::screens()[0];
+
+        $window->setStyleMask(NSWindowStyleMask::BORDERLESS->value);
+        $window->setLevel(NSMainMenuWindowLevel + 1);
+        $window->setFrameDisplay($screen->frame(), true);
+
+        return $was;
+    }
+
+    /**
+     * Puts back the border, the place, the size and the level cover() took.
+     *
+     * @param array{style: int, frame: NSRect, level: int} $was
+     */
+    public function uncover(NSWindow $window, array $was): void
+    {
+        $window->setStyleMask($was['style']);
+        $window->setLevel($was['level']);
+        $window->setFrameDisplay($was['frame'], true);
+    }
+
+    /**
+     * Moves the window onto a display, keeping its size, when it is on another.
+     */
+    public function moveOnto(NSWindow $window, Display $display): void
+    {
+        $screen = $this->screen($display);
+
+        if (is_null($screen) || ($this->displayOf($window)?->id === $display->id)) {
+            return;
+        }
+
+        $room = $screen->visibleFrame();
+        $frame = $window->frame();
+        $window->setFrameOrigin(new NSPoint($room->x, $room->y + max(0.0, $room->height - $frame->height)));
+    }
+
+    public function resize(NSWindow $window, int $width, int $height): void
+    {
+        $window->setContentSize(new NSSize((float) $width, (float) $height));
+    }
+
+    private function display(NSScreen $screen): Display
+    {
+        $frame = $screen->frame();
+
+        return new Display(
+            (string) ($screen->deviceDescription()['NSScreenNumber'] ?? ''),
+            $screen->localizedName(),
+            (int) round($frame->x),
+            (int) round($this->flip($frame->y + $frame->height)),
+            (int) round($frame->width),
+            (int) round($frame->height),
+            $screen->backingScaleFactor(),
+            (float) $screen->maximumFramesPerSecond(),
+        );
+    }
+
+    /**
+     * AppKit's screen for a display, by the number it was listed with; null for none, and for a
+     * display that is no longer attached.
+     */
+    private function screen(?Display $display): ?NSScreen
+    {
+        foreach (is_null($display) ? [] : NSScreen::screens() as $screen) {
+            if ((string) ($screen->deviceDescription()['NSScreenNumber'] ?? '') === $display->id) {
+                return $screen;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A height above the lower edge of the main display as one below its upper edge, or the other way round.
+     * AppKit counts up from the first, which is that display, and topside counts down.
+     */
+    private function flip(float $y): float
+    {
+        return NSScreen::screens()[0]->frame()->height - $y;
+    }
+
+    /**
+     * The area two rectangles share.
+     */
+    private static function shared(NSRect $one, NSRect $other): float
+    {
+        $width = min($one->x + $one->width, $other->x + $other->width) - max($one->x, $other->x);
+        $height = min($one->y + $one->height, $other->y + $other->height) - max($one->y, $other->y);
+
+        return max(0.0, $width) * max(0.0, $height);
     }
 
     /**

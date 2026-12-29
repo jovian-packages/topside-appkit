@@ -2,6 +2,16 @@
 
 ## 2026-12-28
 
+* **Edit items act on what has the keyboard**: `Menus\EditingAction` gives the standard Undo, Redo, Cut, Copy, Paste, Paste and Match Style and Select All their AppKit action, no target and their usual keys, so a text field answers them. They post no mail then. An item the application gave an id of its own posts its mail as before.
+* **Escape**: a text field posts `TextCancelled` for it. In a dialog, Escape presses a button with the role `default-cancel`, from a field or from anywhere else in the sheet, which is an `ObjCKeyWindow` for that.
+* **A window's mode, and the displays**: the bridge is a `ListsDisplays`: each `NSScreen`'s number, name, frame counted from the main display's upper-left corner, scale and refresh rate. A window, staged or opened by a toolkit, answers the display it is on. A window is a `ChangesWindowMode`. Borderless takes a bare style mask, a level above the menu bar and the screen's whole frame, and remembers what the window was to put it back. Full screen is AppKit's own, through `toggleFullScreen` on a window marked able to enter it. AppKit moves the window over turns of its run loop and drops an ask made while it is moving, so the window follows its delegate's notices: it is in full screen from `windowDidEnterFullScreen:` to `windowDidExitFullScreen:`, whoever asked, and a mode asked for mid-move is kept and taken when the move is done. **Run on one window**: `tests/Feature/AppkitWindowModesTest.php` lists the displays, lays the window over its display and back, takes it to full screen and back, resizes it, and asks out of full screen while AppKit is still entering it; 30 assertions pass. Two faults it found: a staged window answered no display, and full screen was read from the style bit, which flips as the move starts, so an ask to leave was dropped. The package's other window tests were not rerun after the delegate gained these notices.
+* **A window's place**: it opens at `WindowOptions::$place`, moved to lie within what is usable of a display, and says where it is. In full screen it has no place.
+* **A destructive button** of an alert, `Alert::$destructive`, is marked with `setHasDestructiveAction:`.
+* **`datePattern()`** answers from `NSDateFormatter` for the current locale.
+* **Requires `ext-appkit` ^0.12.5 and `venusian-surface/*` ^0.12.3**, for the calls and contracts above.
+
+## 2026-12-28
+
 * **Requires `ext-appkit` ^0.12.4**: the trash and the scroll bars hidden while unused call what that release adds.
 
 ## 2026-12-28
