@@ -261,6 +261,7 @@ it('opens a menu at a point of a canvas and says how it ended, with the loop tur
     } finally {
         $guard?->invalidate();
         $loop->forget('library');
+        $windowBridge->forgetResource();
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
     }

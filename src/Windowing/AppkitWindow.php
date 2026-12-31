@@ -48,14 +48,8 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
     /** @var array{style: int, frame: \NSRect, level: int}|null what the window was before it was laid bare over a display */
     private ?array $covered = null;
 
-    /** @var array{0: WindowMode, 1: Display|null}|null a mode to take once AppKit has brought the window out of full screen */
-    private ?array $wanted = null;
-
-    /** Whether AppKit is moving the window into or out of its full screen. */
-    private bool $moving = false;
-
-    /** Whether the window is in AppKit's full screen: from AppKit's notice that it entered to its notice that it left. */
-    private bool $full = false;
+    /** Where the window is on its way into AppKit's full screen and out, as AppKit's notices say. */
+    private ?FullScreenPassage $passage = null;
 
     public function toolkit(): string
     {
@@ -223,9 +217,7 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
             {
                 $this->window = null;
                 $this->covered = null;
-                $this->wanted = null;
-                $this->moving = false;
-                $this->full = false;
+                $this->passage = null;
                 $this->unprovisioned();
             }
             else
@@ -335,18 +327,18 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
 
         $api = $this->api();
 
-        if ($this->moving) {
+        if ($this->passage()->isMoving()) {
             // AppKit is moving the window: what was asked for is taken when it is done.
-            $this->wanted = [$mode, $display];
+            $this->passage()->want($mode, $display);
 
             return true;
         }
 
-        if ($this->full) {
+        if ($this->passage()->isFull()) {
             if ($mode !== WindowMode::FULL_SCREEN) {
                 // Out of AppKit's full screen first; what was asked for is taken once it is out.
-                $this->wanted = [$mode, $display];
-                $this->moving = true;
+                $this->passage()->want($mode, $display);
+                $this->passage()->asked();
                 $api->toggleFullScreen($this->window);
             }
 
@@ -365,7 +357,7 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
         if ($mode === WindowMode::BORDERLESS) {
             $this->covered = $api->cover($this->window, $display);
         } elseif ($mode === WindowMode::FULL_SCREEN) {
-            $this->moving = true;
+            $this->passage()->asked();
             $api->toggleFullScreen($this->window);
         }
 
@@ -374,7 +366,7 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
 
     public function resize(int $width, int $height): bool
     {
-        if (is_null($this->window) || $this->moving || $this->full || !is_null($this->covered) || ($width < 1) || ($height < 1)) {
+        if (is_null($this->window) || $this->passage()->isMoving() || $this->passage()->isFull() || !is_null($this->covered) || ($width < 1) || ($height < 1)) {
             return false;
         }
 
@@ -394,17 +386,24 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
             return null;
         }
 
-        if (!$this->moving && !is_null($this->wanted)) {
-            [$mode, $display] = $this->wanted;
-            $this->wanted = null;
-            $this->setMode($mode, $display);
+        if (!is_null($frame = $this->passage()->frameToRestore())) {
+            $this->window->setFrameDisplay($frame, true);
+        }
+
+        if (!is_null($due = $this->passage()->due())) {
+            $this->setMode(...$due);
         }
 
         return match (true) {
-            $this->full => WindowMode::FULL_SCREEN,
+            $this->passage()->isFull() => WindowMode::FULL_SCREEN,
             !is_null($this->covered) => WindowMode::BORDERLESS,
             default => WindowMode::WINDOWED,
         };
+    }
+
+    private function passage(): FullScreenPassage
+    {
+        return $this->passage ??= new FullScreenPassage();
     }
 
     /**
@@ -415,27 +414,23 @@ class AppkitWindow extends Window implements MixedFunctionWindow, OutputsPixels,
     private function followFullScreen(ObjCDelegate $delegate): void
     {
         $delegate->on('windowWillEnterFullScreen:', function (): void {
-            $this->moving = true;
+            $this->passage()->entering($this->window?->frame());
         });
         $delegate->on('windowDidEnterFullScreen:', function (): void {
-            $this->moving = false;
-            $this->full = true;
+            $this->passage()->entered();
         });
         $delegate->on('windowWillExitFullScreen:', function (): void {
-            $this->moving = true;
+            $this->passage()->leaving();
         });
         $delegate->on('windowDidExitFullScreen:', function (): void {
-            $this->moving = false;
-            $this->full = false;
+            $this->passage()->left();
         });
         $delegate->on('windowDidFailToEnterFullScreen:', function (): void {
-            $this->moving = false;
-            $this->full = false;
+            $this->passage()->stayedOut();
             $this->bridge->logFailure("Window [{$this->name}] stays out of full screen: AppKit gave up taking it there.");
         });
         $delegate->on('windowDidFailToExitFullScreen:', function (): void {
-            $this->moving = false;
-            $this->full = true;
+            $this->passage()->stayedIn();
             $this->bridge->logFailure("Window [{$this->name}] stays in full screen: AppKit gave up taking it out.");
         });
     }

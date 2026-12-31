@@ -304,6 +304,7 @@ it('shows a view as a sheet, with the loop turning, and is answered once by its 
             ->and($log->records)->toBe([]);
     } finally {
         $loop->forget('library');
+        $windowBridge->forgetResource();
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
     }

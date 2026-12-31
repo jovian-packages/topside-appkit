@@ -118,6 +118,7 @@ it('draws one window and the sheet on it light, then dark, then as the system is
     } finally {
         $application->setAppearance(is_null($applications) ? null : NSAppearance::appearanceNamed($applications));
         $loop->forget('library');
+        $windowBridge->forgetResource();
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
     }

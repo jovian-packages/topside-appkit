@@ -142,6 +142,7 @@ it('opens a window at a place and tells of its moves, and hears Escape in a fiel
         }
     } finally {
         $loop->forget('library');
+        $windowBridge->forgetResource();
         $windowBridge->window('main')->close();
         $windowBridge->takeOffline();
     }
