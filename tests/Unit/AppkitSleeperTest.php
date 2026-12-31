@@ -110,8 +110,8 @@ it('hands back the same resource until the descriptor changes or the resource is
 
 it('keeps the loop turning while AppKit holds the thread in its event tracking mode', function() {
     // A held slider, an open menu and a window being resized are each followed by a loop of AppKit's
-    // own, inside sendEvent. Here an event's monitor runs the run loop in that mode for 0.6 seconds,
-    // with no mouse and no window. A loop timer due 0.2 seconds in fires during it, not after it.
+    // own, inside sendEvent. Here an event's monitor runs the run loop in that mode until a timer of
+    // the application's loop has fired, with no mouse and no window: it lets go only because the loop turned.
     $app = new RenderedInstance(dirname(__DIR__, 2));
     $app->registerInstance('config', new Repository([]));
     $loop = LoopRuntime::standalone()->loop();
@@ -120,48 +120,39 @@ it('keeps the loop turning while AppKit holds the thread in its event tracking m
     $bridge->bringOnline();
     $loop->resource('library', $bridge->factoryResource($loop->descriptor()));
 
-    $began = null;
-    $ended = null;
-    $fired = null;
     $mode = null;
+    $isLetGo = false;
 
-    $monitor = NSEvent::addLocalMonitorForEventsMatchingMaskHandler(NSEventMask::APPLICATION_DEFINED, function(NSEvent $event) use (&$began, &$ended): NSEvent {
+    $monitor = NSEvent::addLocalMonitorForEventsMatchingMaskHandler(NSEventMask::APPLICATION_DEFINED, function(NSEvent $event) use (&$mode, &$isLetGo): NSEvent {
         if($event->data1() === 7707)
         {
-            $began = microtime(true);
-
-            while(microtime(true) - $began < 0.6)
+            while(is_null($mode))
             {
                 CFRunLoop::runInMode(NSEventTrackingRunLoopMode, 0.05, false);
             }
 
-            $ended = microtime(true);
+            $isLetGo = true;
         }
 
         return $event;
     });
 
-    $loop->at(0.2, function() use (&$fired, &$mode) {
-        $fired = microtime(true);
-        $mode = CFRunLoop::getCurrent()->copyCurrentMode();
-    });
-    $guard = $loop->at(3.0, fn() => null);
-
     NSApplication::sharedApplication()->postEventAtStart(NSEvent::otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(
         NSEventType::APPLICATION_DEFINED, new NSPoint(0, 0), 0, 0.0, 0, null, 0, 7707, 0,
     ), false);
 
-    $loop->until(function() use (&$ended, $guard): bool {
-        return !is_null($ended) || is_null($guard->dueAt());
+    $loop->every(0.01, function() use (&$mode): void {
+        $now = CFRunLoop::getCurrent()->copyCurrentMode();
+        $mode = $now === NSEventTrackingRunLoopMode ? $now : $mode;
+    }, 'watches the mode');
+
+    $loop->until(function() use (&$isLetGo): bool {
+        return $isLetGo;
     });
 
     NSEvent::removeMonitor($monitor);
-    $guard->cancel();
+    $loop->forget('watches the mode');
     $loop->forget('library');
 
-    expect($began)->not->toBeNull()
-        ->and($ended)->not->toBeNull()
-        ->and($fired)->not->toBeNull()
-        ->and($fired)->toBeLessThan($ended - 0.2)
-        ->and($mode)->toBe(NSEventTrackingRunLoopMode);
+    expect($mode)->toBe(NSEventTrackingRunLoopMode);
 });

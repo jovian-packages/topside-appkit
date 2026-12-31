@@ -100,7 +100,7 @@ A menu item's key equivalent is one character and a mask of modifiers.
 - **What was chosen.** An item's action only records it. It is answered after the call has returned, when the thread is the application's again.
 - **Closing it.** `cancelTracking()`, from a turn of the loop. A menu cancelled before its pass of events never opens. Another asked for meanwhile opens on the next pass.
 
-`Feature/AppkitContextMenuTest` opens one window and works its menus with key events from turns of the loop. 1 passed (31 assertions) on the Mac, 2026-12-26.
+`Desktop/AppkitContextMenuTest` opens one window and works its menus with key events from turns of the loop. 1 passed (31 assertions) on the Mac, 2026-12-26.
 
 # Tabs
 
@@ -114,7 +114,7 @@ A menu item's key equivalent is one character and a mask of modifiers.
 - **The keyboard** never goes into the bar.
 - **A screen reader** hears buttons and text, not tabs.
 
-`Feature/AppkitTabsTest` opens one window and works its bar with mouse events sent through the application. 1 passed (75 assertions) on the Mac, 2026-12-26.
+`Desktop/AppkitTabsTest` opens one window and works its bar with mouse events sent through the application. 1 passed (75 assertions) on the Mac, 2026-12-26.
 
 # Appearance
 
@@ -124,7 +124,7 @@ A menu item's key equivalent is one character and a mask of modifiers.
 
 `bringForward()` takes the window out of the Dock if it is there, then sends `makeKeyAndOrderFront:`. The application is not activated: it is asked for from the application's own menu or window.
 
-`Feature/AppkitWindowAppearanceTest` opens one window and a sheet on it, reads `effectiveAppearance()` back from both, and has the application's appearance changed under a window that has none of its own, which reaches the window as a change of the system's does. 1 passed (23 assertions) on the Mac, ZTS, 2026-12-27.
+`Desktop/AppkitWindowAppearanceTest` opens one window and a sheet on it, reads `effectiveAppearance()` back from both, and has the application's appearance changed under a window that has none of its own, which reaches the window as a change of the system's does. 1 passed (23 assertions) on the Mac, ZTS, 2026-12-27.
 
 # Dialogs and radio groups
 
@@ -138,7 +138,7 @@ A dialog that holds a view is an `NSWindow` begun as a sheet with `beginSheet:co
 - **Files dropped on a dialog** are not taken, which is logged once.
 - **A radio group** is an `NSStackView` of its own: AppKit has the radio buttons of one superview and one action clear each other.
 
-`Feature/AppkitDialogTest` opens one window and works its sheets with mouse and key events from the application's queue, made from key codes. 1 passed (73 assertions) on the Mac, 2026-12-26. It asks for the keyboard again when another application has taken it. While a system dialog holds the keyboard it cannot get it, and fails.
+`Desktop/AppkitDialogTest` opens one window and works its sheets with mouse and key events from the application's queue, made from key codes. 1 passed (73 assertions) on the Mac, 2026-12-26. It asks for the keyboard again when another application has taken it. While a system dialog holds the keyboard it cannot get it, and fails.
 
 # The trash
 
@@ -156,7 +156,7 @@ A dialog that holds a view is an `NSWindow` begun as a sheet with `beginSheet:co
 - **A pasteboard of its own.** `new AppkitToolkitAPI($pasteboard)` keeps text there instead, which is how a test leaves the person's clipboard alone.
 - **Text that is not UTF-8** would empty the pasteboard and report success. Topside refuses it first.
 
-`Feature/AppkitFolderChooserAndClipboardTest` opens one window, reads what the panel was told for three requests, and ends its sheet from the program, and does the same with a save panel. 1 passed (31 assertions) on the Mac, 2026-12-26.
+`Desktop/AppkitFolderChooserAndClipboardTest` opens one window, reads what the panel was told for three requests, and ends its sheet from the program, and does the same with a save panel. 1 passed (31 assertions) on the Mac, 2026-12-26.
 
 # Windowing calls
 

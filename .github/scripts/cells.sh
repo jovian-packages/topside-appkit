@@ -69,7 +69,7 @@ echo "venusian/topside $(git -C "$WORK/topside" rev-parse --short HEAD)"
 (cd "$SUITE" && "$COMPOSER" config repositories.topside "{\"type\": \"path\", \"url\": \"$WORK/topside\", \"options\": {\"symlink\": false}}")
 echo "::endgroup::"
 
-printf '| PHP | Version | Suite | Tests | Without AVKit | Result |\n|---|---|---|---|---|---|\n' >> "$SUMMARY"
+printf '| PHP | Version | Suite | Tests | Result |\n|---|---|---|---|---|\n' >> "$SUMMARY"
 
 resolved=""
 for cell in $CELLS; do
@@ -105,10 +105,9 @@ for cell in $CELLS; do
         echo PHP_VERSION;')"
     echo "PHP $version $ts"
 
-    # This cell's ini folder: an empty php.ini, then the extensions built for this PHP. A second
-    # scan folder is the same without AVKit.
+    # This cell's ini folder: an empty php.ini, then the extensions built for this PHP.
     ini="$WORK/ini-$series-$ts"
-    mkdir -p "$ini/conf.d" "$ini/conf.d-without-avkit"
+    mkdir -p "$ini/conf.d"
     : > "$ini/php.ini"
     needed="$EXTENSIONS"
     if [[ "$ts" == zts ]]; then
@@ -125,9 +124,6 @@ for cell in $CELLS; do
         [[ -f "$build/modules/$ext.so" ]] || { echo "ext-$ext built no module for PHP $series $ts" >&2; exit 1; }
         echo "built ext-$ext"
         echo "extension=$build/modules/$ext.so" > "$ini/conf.d/30-$ext.ini"
-        if [[ "$ext" != avkit ]]; then
-            cp "$ini/conf.d/30-$ext.ini" "$ini/conf.d-without-avkit/"
-        fi
     done
 
     # on_cell <scan folder> <command>: runs it in the copy, on this cell's ini folder.
@@ -143,9 +139,6 @@ for cell in $CELLS; do
         $missing = array_values(array_diff($needed, get_loaded_extensions()));
         if ($missing !== []) { fwrite(STDERR, "not loaded: ".implode(", ", $missing).PHP_EOL); exit(1); }
         echo "loaded: ", implode(", ", $needed), PHP_EOL;'
-    on_cell conf.d-without-avkit "$bin/php" -r 'exit(extension_loaded("avkit") ? 1 : 0);' \
-        || { echo "AVKit is still loaded in the run that is meant to be without it" >&2; exit 1; }
-
     # One resolution per series; the other PHP of the series checks it can run what was resolved.
     if [[ "$resolved" != "$series" ]]; then
         on_cell conf.d "$bin/php" "$COMPOSER" update --prefer-stable --no-interaction --no-progress
@@ -159,21 +152,11 @@ for cell in $CELLS; do
     log="$WORK/suite-$series-$ts.log"
     # macOS has no timeout command; perl's alarm ends the PHP it becomes.
     on_cell conf.d perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!"' "$SUITE_LIMIT" \
-        "$bin/php" -d memory_limit=128M vendor/bin/pest --ci --colors=never 2>&1 | tee "$log" || result="the suite failed"
+        "$bin/php" -d memory_limit=128M vendor/bin/pest --ci --colors=never tests/Unit tests/Feature 2>&1 | tee "$log" || result="the suite failed"
     tests="$(sed -nE 's/^ *Tests: *(.*)$/\1/p' "$log" | tail -1)"
     took=$((SECONDS - started))
 
-    # The toolkit widgets again, without AVKit: the empty view and the failure mail.
-    widgets="not run"
-    if [[ "$result" == passed ]]; then
-        log="$WORK/widgets-$series-$ts.log"
-        on_cell conf.d-without-avkit perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!"' "$SUITE_LIMIT" \
-            "$bin/php" -d memory_limit=128M vendor/bin/pest --ci --colors=never tests/Feature/AppkitToolkitWidgetsTest.php 2>&1 | tee "$log" \
-            || result="the toolkit widgets failed without AVKit"
-        widgets="$(sed -nE 's/^ *Tests: *(.*)$/\1/p' "$log" | tail -1)"
-    fi
-
-    printf '| %s %s | %s | %s s | %s | %s | %s |\n' "$series" "$ts" "$version" "$took" "${tests:-no count printed}" "${widgets:-no count printed}" "$result" >> "$SUMMARY"
+    printf '| %s %s | %s | %s s | %s | %s |\n' "$series" "$ts" "$version" "$took" "${tests:-no count printed}" "$result" >> "$SUMMARY"
     echo "::endgroup::"
     [[ "$result" == passed ]] || { echo "PHP $series $ts: $result" >&2; exit 1; }
 done

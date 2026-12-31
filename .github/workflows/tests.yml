@@ -60,8 +60,8 @@ jobs:
     # Branches, pull requests and manual runs skip verification and still run every cell.
     if: ${{ !cancelled() && needs.verify.outputs.reuse != 'true' }}
     runs-on: ${{ github.event_name != 'pull_request' && vars.RUNNER_MACOS_15 || 'blacksmith-6vcpu-macos-15' }}
-    # Each PHP builds its extensions, then runs the suite twice: with AVKit, and the toolkit
-    # widgets without it.
+    # Each PHP builds its extensions, then runs the package's own tests. The ones that work a desktop,
+    # tests/Desktop, are run by hand.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5

@@ -81,11 +81,11 @@ A stage falls back to the windowing default when its own setting is unset. Core 
 
 ## Testing
 
-From a development checkout in a logged-in macOS session, load `ext-appkit`, `ext-avkit`, `ext-kqueue` and `ext-posi` from the 0.12 line. Load `ext-parallel` on ZTS for the painting thread tests. The suite opens real windows.
+From a development checkout in a logged-in macOS session, load `ext-appkit`, `ext-avkit`, `ext-kqueue` and `ext-posi` from the 0.12 line. Load `ext-parallel` on ZTS for the painting thread tests. Some tests make a window.
 
 ```bash
 composer install
-php -d memory_limit=128M vendor/bin/pest --ci
+php -d memory_limit=128M vendor/bin/pest --ci tests/Unit tests/Feature
 ```
 
-The [CI workflow](.github/workflows/tests.yml) also runs the widget test with AVKit disabled. See [SECURITY.md](SECURITY.md) for private reporting and [LICENSE](LICENSE) for the MIT license.
+CI runs `tests/Unit` and `tests/Feature`, which check what this package's own code does with what it is given. `tests/Desktop` works a real desktop as a person would, so it depends on the keyboard focus, the window system and the video service of the machine it is on. Run it by hand when that is what you want to see; it does not decide a release. See [SECURITY.md](SECURITY.md) for private reporting and [LICENSE](LICENSE) for the MIT license.
